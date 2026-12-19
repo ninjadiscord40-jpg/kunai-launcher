@@ -91,20 +91,24 @@ class Engine:
         self.busy_changed(b)
 
     # ------------------------------------------------------------ تفعيل الشاشة
-    def activate(self, w, h):
+    def activate(self, w, h, hz=0):
         """زرار «تفعيل»: بيغيّر الشاشة واللعبة ويفتح اللعبة."""
         if not (320 <= w <= 7680 and 240 <= h <= 4320):
             self.log("الدقة غريبة، راجع الطول والعرض", "err")
             return False
+        if hz and not 30 <= hz <= 360:
+            self.log("معدل التحديث لازم يكون بين 30 و360 فريم", "err")
+            return False
         self.cfg["w"], self.cfg["h"] = w, h
+        self.cfg["hz"] = hz or self.cfg.get("hz", 60)
         save_cfg(self.cfg)
-        return self._run_bg(lambda: self._activate_job(w, h))
+        return self._run_bg(lambda: self._activate_job(w, h, hz))
 
-    def _activate_job(self, w, h):
-        self.apply_screen(w, h)
+    def _activate_job(self, w, h, hz=None):
+        self.apply_screen(w, h, hz)
         self.minimize()
 
-    def apply_screen(self, w, h):
+    def apply_screen(self, w, h, hz=None):
         """يقفل اللعبة لو شغالة، يغيّر الدقة والتمديد، يكتب الدقة في GameLoop، ويفتح اللعبة."""
         cfg = self.cfg
         exe = self.game_exe()
@@ -124,7 +128,8 @@ class Engine:
         cur = dt.current_mode()
         if cur and list(cur[:2]) != cfg.get("last_applied"):
             cfg["orig"] = list(cur)
-        hz = cur[2] if cur else 60
+        hz = int(hz or (cur[2] if cur else 60) or 60)
+        cfg["hz"] = hz
 
         # 3) تمديد الصورة على الشاشة كلها
         self.log("بظبط التمديد ...", "info")
