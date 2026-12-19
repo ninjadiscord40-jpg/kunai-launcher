@@ -24,7 +24,7 @@ import urllib.request
 import zipfile
 
 # ======================= غيّر ده مرة واحدة =======================
-GITHUB_REPO = "OWNER/cyber-quzm-launcher"     # اسم-الحساب/اسم-المستودع
+GITHUB_REPO = "ninjadiscord40-jpg/kunai-launcher"     # اسم-الحساب/اسم-المستودع
 GITHUB_BRANCH = "main"
 GITHUB_TOKEN = ""                              # اختياري: للمستودع الخاص بس (Fine-grained، صلاحية Contents: Read)
 # ================================================================
