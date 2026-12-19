@@ -16,6 +16,7 @@ DEFAULT_ACCOUNT_SIZE = (1280, 720)
 DEFAULTS = {
     "w": 1280,
     "h": 720,
+    "hz": 60,
     "exe": "",
     "supabase_url": "",
     "anon_key": "",
