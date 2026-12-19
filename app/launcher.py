@@ -501,7 +501,7 @@ class Launcher(QWidget):
         QTimer.singleShot(6000, mark_started)                  # اشتغلت بنجاح: مفيش رجوع للنسخة القديمة
         self._update_timer = QTimer(self)
         self._update_timer.timeout.connect(self.check_updates)
-        self._update_timer.start(3 * 60 * 60 * 1000)          # كل 3 ساعات (حد GitHub بدون token: 60 طلب/ساعة لكل IP)
+        self._update_timer.start(5 * 60 * 1000)               # كل 5 دقائق
 
     # ---------------------------------------------------------- بناء الواجهة
     def build(self):
