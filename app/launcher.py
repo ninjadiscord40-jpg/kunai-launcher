@@ -562,8 +562,10 @@ class Launcher(QWidget):
         row.setSpacing(10)
         self.in_w = self._dim_field(self.cfg.get("w", 1280))
         self.in_h = self._dim_field(self.cfg.get("h", 720))
+        self.in_hz = self._fps_field(self.cfg.get("hz", 60))
         wbox = self._labeled("العرض", self.in_w)
         hbox = self._labeled("الطول", self.in_h)
+        hzbox = self._labeled("FPS", self.in_hz)
         x = QLabel("×")
         x.setFont(font(22))
         x.setStyleSheet("color:%s;" % MUTED)
@@ -579,6 +581,7 @@ class Launcher(QWidget):
         row.addLayout(wbox, 1)
         row.addWidget(x, 0, Qt.AlignBottom)
         row.addLayout(hbox, 1)
+        row.addLayout(hzbox, 1)
         row.addWidget(self.btn_activate, 0, Qt.AlignBottom)
         v.addLayout(row)
 
@@ -657,6 +660,15 @@ class Launcher(QWidget):
         e.setAlignment(Qt.AlignCenter)
         e.setFixedHeight(48)
         e.setMaxLength(4)
+        return e
+
+    def _fps_field(self, value):
+        e = QLineEdit(str(value or 60))
+        e.setObjectName("dim")
+        e.setValidator(QIntValidator(30, 360))
+        e.setAlignment(Qt.AlignCenter)
+        e.setFixedHeight(48)
+        e.setMaxLength(3)
         return e
 
     def _labeled(self, caption, widget):
@@ -749,6 +761,8 @@ class Launcher(QWidget):
             except Exception:
                 cur = None
         self.lbl_screen.setText("دقة الشاشة الحالية: %d×%d @ %dHz" % cur if cur else "")
+        if cur and hasattr(self, "in_hz") and not self.in_hz.hasFocus():
+            self.in_hz.setText(str(cur[2] or 60))
 
     def on_account(self, account, pool_empty):
         self.account = account
@@ -793,14 +807,14 @@ class Launcher(QWidget):
     # ---------------------------------------------------------- أزرار
     def _dims(self):
         try:
-            return int(self.in_w.text()), int(self.in_h.text())
+            return int(self.in_w.text()), int(self.in_h.text()), int(self.in_hz.text())
         except ValueError:
             return None
 
     def on_activate(self):
         d = self._dims()
         if not d:
-            self.set_status("اكتب أرقام صحيحة في العرض والطول", "err")
+            self.set_status("اكتب العرض والطول وFPS بأرقام صحيحة", "err")
             return
         self.engine.activate(*d)
 
