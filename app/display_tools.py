@@ -247,7 +247,7 @@ def nv_create_custom_resolution(w, h, hz):
             timing_ok = False
             for override_type in (1, 6, 4):  # AUTO, CVT-RB, DMT-RB
                 timing_input = NV_TIMING_INPUT()
-                timing_input.version = (ctypes.sizeof(NV_TIMING_INPUT) << 16) | 1
+                timing_input.version = ctypes.sizeof(NV_TIMING_INPUT) | (1 << 16)
                 timing_input.width = int(w)
                 timing_input.height = int(h)
                 timing_input.rr = float(hz or 60)
@@ -267,7 +267,7 @@ def nv_create_custom_resolution(w, h, hz):
             custom = ctypes.create_string_buffer(NV_CUSTOM_DISPLAY_SIZE)
             import struct
             struct.pack_into("<IIIII4fff", custom, 0,
-                             (NV_CUSTOM_DISPLAY_SIZE << 16) | 1,
+                             NV_CUSTOM_DISPLAY_SIZE | (1 << 16),
                              int(w), int(h), 0, NV_FORMAT_UNKNOWN,
                              0.0, 0.0, 1.0, 1.0, 1.0, 1.0)
             ctypes.memmove(ctypes.addressof(custom) + 44, ctypes.addressof(timing), NV_TIMING_SIZE)
