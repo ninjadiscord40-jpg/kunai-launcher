@@ -11,12 +11,18 @@
 import json
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
 import urllib.error
 import urllib.request
 import zipfile
+
+try:
+    import certifi
+except ImportError:  # يسمح بتشغيل كود التطبيق مع bootstrap أقدم
+    certifi = None
 
 from config import CFG_DIR, PENDING_DIR
 
@@ -47,7 +53,10 @@ def _open(url, token="", timeout=15):
     headers = {"User-Agent": "CyberQuzmLauncher", "Accept": "application/vnd.github+json"}
     if token:
         headers["Authorization"] = "Bearer " + token
-    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout)
+    context = (ssl.create_default_context(cafile=certifi.where())
+               if certifi is not None else ssl.create_default_context())
+    request = urllib.request.Request(url, headers=headers)
+    return urllib.request.urlopen(request, timeout=timeout, context=context)
 
 
 def check(installed_sha, token="", api=None, timeout=12):

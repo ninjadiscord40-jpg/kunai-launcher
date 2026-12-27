@@ -402,7 +402,7 @@ QPushButton#activate:pressed { background: rgba(244,185,66,0.45); }
 QPushButton#activate:disabled { color: #7d7596; border-color: %(line)s; background: transparent; }
 QPushButton#account {
     background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #ffcf5a, stop:1 #ff8a2b);
-    color: #1a1206; border: none; border-radius: 16px; font-family: Cairo; font-size: 26px; font-weight: 800;
+    color: #1a1206; border: none; border-radius: 16px; font-family: Cairo; font-size: 16px; font-weight: 700;
 }
 QPushButton#account:hover { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #ffdc85, stop:1 #ff9c4d); }
 QPushButton#account:pressed { background: #e08a22; }
@@ -591,14 +591,23 @@ class Launcher(QWidget):
         v.addSpacing(8)
         v.addWidget(self.lbl_screen)
 
+        # فتح اللعبة مباشرة دون تطبيق منظور أو تغيير دقة الشاشة
+        self.btn_plain_launch = QPushButton("فتح بدون منظور")
+        self.btn_plain_launch.setObjectName("plainLaunch")
+        self.btn_plain_launch.setCursor(Qt.PointingHandCursor)
+        self.btn_plain_launch.setFixedHeight(42)
+        self.btn_plain_launch.clicked.connect(self.engine.launch_game_without_resolution)
+        v.addSpacing(8)
+        v.addWidget(self.btn_plain_launch)
+
         v.addStretch(1)
 
         # عاوز حساب؟
         self.btn_account = QPushButton("عاوز حساب؟")
         self.btn_account.setObjectName("account")
-        self.btn_account.setCursor(Qt.PointingHandCursor)
-        self.btn_account.setFixedHeight(76)
-        self.btn_account.clicked.connect(self.on_account_clicked)
+        self.btn_account.setCursor(Qt.ArrowCursor)
+        self.btn_account.setFixedHeight(42)
+        self.btn_account.setEnabled(False)
         v.addWidget(self.btn_account)
 
         # السطر الأخير: الحالة + روابط
@@ -794,7 +803,8 @@ class Launcher(QWidget):
         busy = getattr(self, "_busy", False)
         self.btn_activate.setEnabled(not busy)
         self.btn_restore.setEnabled(not busy)
-        self.btn_account.setEnabled(not busy and not self.account)
+        self.btn_plain_launch.setEnabled(not busy)
+        self.btn_account.setEnabled(False)
         if self.account:
             self.btn_account.setText("الحساب مفتوح")
         elif busy:
