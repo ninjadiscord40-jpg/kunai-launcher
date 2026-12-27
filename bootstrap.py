@@ -28,7 +28,7 @@ import certifi
 
 # ======================= غيّر ده مرة واحدة =======================
 GITHUB_REPO = "ninjadiscord40-jpg/kunai-launcher"     # اسم-الحساب/اسم-المستودع
-GITHUB_BRANCH = "main"
+GITHUB_BRANCH = "test/launcher-1-0-2-build"
 GITHUB_TOKEN = ""                              # اختياري: للمستودع الخاص بس (Fine-grained، صلاحية Contents: Read)
 # ================================================================
 
