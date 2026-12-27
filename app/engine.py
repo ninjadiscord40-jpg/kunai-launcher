@@ -137,26 +137,45 @@ class Engine:
         if n == 0:
             self.log("ما لقيتش إعدادات Scaling — ممكن تظبطها من لوحة نيفيديا (Full-screen).", "info")
 
-        # 4) دقة ويندوز (ولو مش موجودة بتتضاف في درايفر نيفيديا)
+        # 4) دقة ويندوز: إن لم تكن موجودة، أنشئها من تعريف NVIDIA ثم أعد تعداد الأوضاع.
         nv_msg = ""
-        if not any(m[0] == w and m[1] == h for m in dt.list_modes()):
-            self.log("الدقة %dx%d مش متسجلة على الجهاز، بصنعها دلوقتي ..." % (w, h), "info")
+        modes = dt.list_modes()
+        if not any(m[0] == w and m[1] == h for m in modes):
+            self.log("الدقة %dx%d غير مسجلة. أحاول إنشاءها تلقائيًا ..." % (w, h), "info")
             ok, nv_msg = dt.nv_create_custom_resolution(w, h, hz or 60)
             cfg["nv_log"] = nv_msg
+            save_cfg(cfg)
             if ok:
-                for _ in range(20):                      # استنى ويندوز يشوف الدقة الجديدة
+                # تعريف NVIDIA يحفظ الوضع أولًا، ثم يحتاج Windows لحظة لإعادة تعداد الأوضاع.
+                for _ in range(30):
                     time.sleep(0.5)
-                    if any(m[0] == w and m[1] == h for m in dt.list_modes()):
-                        self.log("اتسجلت الدقة %dx%d ✔" % (w, h), "ok")
+                    modes = dt.list_modes()
+                    if any(m[0] == w and m[1] == h for m in modes):
                         break
-        self.log("بغيّر دقة الشاشة إلى %dx%d ..." % (w, h), "info")
-        if not dt.set_mode(w, h, hz):
+                if any(m[0] == w and m[1] == h for m in modes):
+                    self.log("تم تسجيل الدقة المخصصة بنجاح ✔", "ok")
+                else:
+                    self.log("حُفظت الدقة في تعريف NVIDIA؛ أحاول تطبيقها مباشرة ...", "info")
+            else:
+                self.log("لم ينجح إنشاء الدقة تلقائيًا: %s" % nv_msg, "err")
+
+        self.log("أحاول تطبيق %dx%d @ %dHz ..." % (w, h, hz), "info")
+        applied = False
+        for _ in range(4):
+            if dt.set_mode(w, h, hz):
+                applied = True
+                break
+            time.sleep(0.75)
+        if not applied:
             save_cfg(cfg)
             near = [m for m in sorted({(a, b) for a, b, _ in dt.list_modes()}) if m[0] == w or m[1] == h][:8]
+            reason = nv_msg or "تعريف الشاشة لم يقبل الدقة المطلوبة."
             raise UserError(
-                "ويندوز رفض الدقة %dx%d. أضفها مرة واحدة من لوحة نيفيديا "
-                "(Change resolution ← Customize ← Create Custom Resolution) وجرّب تاني. "
-                "دقات قريبة: %s. %s" % (w, h, near or "—", nv_msg))
+                "تعذر تطبيق %dx%d @ %dHz.\n\n"
+                "سبب إنشاء الدقة: %s\n"
+                "دقات قريبة يدعمها Windows: %s\n\n"
+                "قد تكون الدقة أعلى من قدرة الشاشة/التوصيل أو أن تعريف كرت الشاشة لا يدعم إنشاءها."
+                % (w, h, hz, reason, near or "غير متاحة"))
         cfg["last_applied"] = [w, h]
 
         # 5) نفس الدقة جوه GameLoop (المنظور جوه اللعبة)

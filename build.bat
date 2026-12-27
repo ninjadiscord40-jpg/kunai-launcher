@@ -10,6 +10,7 @@ py -m PyInstaller --noconsole --onefile --clean --uac-admin ^
   --name CyberQuzmLauncher ^
   --icon=icon.ico ^
   --add-data "tools;tools" ^
+  --collect-data certifi ^
   bootstrap.py
 if errorlevel 1 goto :error
 

@@ -153,118 +153,140 @@ def kill_game():
 #   NV_TIMING = 96 bytes ، NV_CUSTOM_DISPLAY = 144 bytes
 NV_IDS = {
     "Initialize": 0x0150E828, "Unload": 0xD22BDD7E, "GetErrorMessage": 0x6C2D048C,
-    "GetDisplayId": 0xAE457190, "Try": 0x1F7DB630, "Save": 0x49882876, "Revert": 0xBF6C1762,
+    "GetDisplayId": 0xAE457190, "GetTiming": 0x175167E9,
+    "Try": 0x1F7DB630, "Save": 0x49882876, "Revert": 0xCBBD40F0,
 }
-NV_TIMING_FMT = "<5HBx5HBxH2xI" + "I" + "H2x" + "II" + "H2x" + "I" + "40s"   # NV_TIMING + NV_TIMINGEXT
-NV_STATUS_CUST = 0x40001C00     # القيمة اللي الدرايفر نفسه رجّعها لتوقيت مخصص
-NV_FORMAT_A8R8G8B8 = 21
-
-
-def cvt_rb_timing(w, h, hz):
-    """توقيت CVT Reduced-Blanking (v1) — نفس اللي نيفيديا بتستخدمه في الوضع Automatic."""
-    import math
-    ratio = w / h
-    if abs(ratio - 4 / 3) < 0.02:
-        vsync = 4
-    elif abs(ratio - 16 / 9) < 0.02:
-        vsync = 5
-    elif abs(ratio - 16 / 10) < 0.02:
-        vsync = 6
-    elif abs(ratio - 5 / 4) < 0.02 or abs(ratio - 15 / 9) < 0.02:
-        vsync = 7
-    else:
-        vsync = 10
-    h_total = w + 160
-    h_period = ((1e6 / hz) - 460.0) / h          # microseconds
-    vbi = int(math.floor(460.0 / h_period)) + 1
-    vbi = max(vbi, 3 + vsync + 6)
-    v_total = h + vbi
-    pclk = math.floor(hz * h_total * v_total / 250000.0) * 250000.0   # Hz, خطوة 0.25MHz
-    return dict(w=w, h=h, h_total=h_total, h_fp=48, h_sw=32, v_total=v_total, v_fp=3,
-                v_sw=vsync, pclk=pclk, rr=pclk / (h_total * v_total))
-
-
-def build_nv_custom_display(t, depth, color_fmt, status):
-    import struct as st
-    buf = bytearray(144)
-    st.pack_into("<IIIII4fff", buf, 0, 144 | (1 << 16), t["w"], t["h"], depth, color_fmt,
-                 0.0, 0.0, 1.0, 1.0, 1.0, 1.0)
-    name = ("CUST:%dx%dx%.3fHz" % (t["w"], t["h"], t["rr"])).encode("ascii")
-    st.pack_into(NV_TIMING_FMT, buf, 44,
-                 t["w"], 0, t["h_fp"], t["h_sw"], t["h_total"], 0,          # H: visible,border,fp,sw,total,pol(+)
-                 t["h"], 0, t["v_fp"], t["v_sw"], t["v_total"], 1,          # V: ... pol(-)
-                 0, int(round(t["pclk"] / 10000.0)),                        # interlaced, pclk (10kHz)
-                 0, int(round(t["rr"])), int(round(t["rr"] * 1000)), 0, 1,  # ext: flag, rr, rrx1k, aspect, rep
-                 status, name)
-    return buf
+NV_FORMAT_UNKNOWN = 0
+NV_TIMING_SIZE = 96
+NV_CUSTOM_DISPLAY_SIZE = 144
 
 
 def nv_create_custom_resolution(w, h, hz):
-    """بيضيف دقة مخصصة في درايفر نيفيديا. بيرجع (نجح؟، رسالة تقنية)."""
+    """ينشئ ويحفظ دقة مخصصة عبر NVAPI باستخدام توقيت يحسبه تعريف NVIDIA نفسه."""
     if not IS_WIN:
-        return False, "not windows"
+        return False, "ميزة إنشاء الدقة المخصصة متاحة على Windows فقط."
+    if not (320 <= int(w) <= 7680 and 240 <= int(h) <= 4320 and 30 <= int(hz or 60) <= 360):
+        return False, "قيم الدقة أو معدل التحديث خارج النطاق المسموح."
+
     try:
         dll = ctypes.CDLL("nvapi64.dll" if ctypes.sizeof(ctypes.c_void_p) == 8 else "nvapi.dll")
-    except OSError as e:
-        return False, "مفيش درايفر نيفيديا (%s)" % e
-    qi = dll.nvapi_QueryInterface
-    qi.restype = ctypes.c_void_p
-    qi.argtypes = [ctypes.c_uint32]
-    fn = {k: qi(v) for k, v in NV_IDS.items()}
-    if not all(fn.values()):
-        return False, "الدرايفر ناقص دوال: " + ", ".join(k for k, v in fn.items() if not v)
+    except OSError:
+        return False, "لم يتم العثور على مكتبة NVIDIA NVAPI. تأكد أن تعريف NVIDIA مثبت ويعمل."
 
-    def call(name, argtypes, *args):
-        return ctypes.CFUNCTYPE(ctypes.c_int, *argtypes)(fn[name])(*args)
-
-    def err(rc):
-        b = ctypes.create_string_buffer(64)
-        call("GetErrorMessage", [ctypes.c_int, ctypes.c_void_p], rc, b)
-        return "%d %s" % (rc, b.value.decode("ascii", "replace"))
-
-    rc = call("Initialize", [])
-    if rc != 0:
-        return False, "Initialize: " + err(rc)
     try:
-        class DD(ctypes.Structure):
-            _fields_ = [("cb", ctypes.c_uint32), ("DeviceName", ctypes.c_wchar * 32),
-                        ("DeviceString", ctypes.c_wchar * 128), ("StateFlags", ctypes.c_uint32),
-                        ("DeviceID", ctypes.c_wchar * 128), ("DeviceKey", ctypes.c_wchar * 128)]
-        name, i = None, 0
-        while True:
-            d = DD()
-            d.cb = ctypes.sizeof(d)
-            if not ctypes.windll.user32.EnumDisplayDevicesW(None, i, ctypes.byref(d), 0):
-                break
-            if d.StateFlags & 4:
-                name = d.DeviceName
-                break
-            i += 1
-        did = ctypes.c_uint32(0)
-        rc = call("GetDisplayId", [ctypes.c_char_p, ctypes.c_void_p], (name or "").encode("ascii"), ctypes.byref(did))
-        if rc != 0 or not did.value:
-            return False, "GetDisplayId: " + err(rc)
-        ids = (ctypes.c_uint32 * 1)(did.value)
-        t = cvt_rb_timing(w, h, hz)
-        last = ""
-        for depth, fmt in ((32, NV_FORMAT_A8R8G8B8), (0, 0)):
-            for status in (NV_STATUS_CUST, 0):
-                buf = build_nv_custom_display(t, depth, fmt, status)
-                cb = (ctypes.c_char * len(buf)).from_buffer(buf)
-                rc = call("Try", [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p], ids, 1, ctypes.byref(cb))
-                if rc != 0:
-                    last = "Try(depth=%d,status=0x%X): %s" % (depth, status, err(rc))
-                    continue
-                rc = call("Save", [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32], ids, 1, 1, 1)
-                if rc == 0:
-                    return True, "تمت إضافة %dx%d @ %.2fHz (pclk %.1fMHz)" % (w, h, t["rr"], t["pclk"] / 1e6)
-                call("Revert", [ctypes.c_void_p, ctypes.c_uint32], ids, 1)
-                last = "Save: " + err(rc)
-        call("Revert", [ctypes.c_void_p, ctypes.c_uint32], ids, 1)
-        return False, last
-    finally:
-        call("Unload", [])
+        qi = dll.nvapi_QueryInterface
+        qi.restype = ctypes.c_void_p
+        qi.argtypes = [ctypes.c_uint32]
+        fn = {key: qi(value) for key, value in NV_IDS.items()}
+        missing = [key for key, value in fn.items() if not value]
+        if missing:
+            return False, "تعريف NVIDIA لا يوفر واجهات NVAPI المطلوبة: " + ", ".join(missing)
 
+        def call(name, argtypes, *args):
+            return ctypes.CFUNCTYPE(ctypes.c_int, *argtypes)(fn[name])(*args)
+
+        def error_text(code):
+            buf = ctypes.create_string_buffer(64)
+            try:
+                call("GetErrorMessage", [ctypes.c_int, ctypes.c_void_p], int(code), buf)
+                detail = buf.value.decode("ascii", "replace").strip()
+            except Exception:
+                detail = ""
+            return ("NVAPI %d%s" % (code, (": " + detail) if detail else ""))
+
+        rc = call("Initialize", [])
+        if rc != 0:
+            return False, "تعذر تهيئة NVIDIA NVAPI: " + error_text(rc)
+
+        try:
+            class DISPLAY_DEVICEW(ctypes.Structure):
+                _fields_ = [
+                    ("cb", ctypes.c_uint32),
+                    ("DeviceName", ctypes.c_wchar * 32),
+                    ("DeviceString", ctypes.c_wchar * 128),
+                    ("StateFlags", ctypes.c_uint32),
+                    ("DeviceID", ctypes.c_wchar * 128),
+                    ("DeviceKey", ctypes.c_wchar * 128),
+                ]
+
+            active_name = None
+            index = 0
+            while True:
+                device = DISPLAY_DEVICEW()
+                device.cb = ctypes.sizeof(DISPLAY_DEVICEW)
+                if not ctypes.windll.user32.EnumDisplayDevicesW(None, index, ctypes.byref(device), 0):
+                    break
+                if device.StateFlags & 0x1:
+                    active_name = device.DeviceName
+                    break
+                index += 1
+
+            if not active_name:
+                return False, "لم يتم العثور على شاشة نشطة متصلة بتعريف NVIDIA."
+
+            display_id = ctypes.c_uint32(0)
+            rc = call("GetDisplayId", [ctypes.c_char_p, ctypes.POINTER(ctypes.c_uint32)],
+                      active_name.encode("ascii", "ignore"), ctypes.byref(display_id))
+            if rc != 0 or not display_id.value:
+                return False, "تعذر تحديد الشاشة داخل تعريف NVIDIA: " + error_text(rc)
+
+            # NV_TIMING_INPUT: version, width, height, refresh-rate, flags, override-type.
+            # NV_TIMING_OVERRIDE_AUTO = 1 حسب تعريف NVIDIA الرسمي.
+            class NV_TIMING_INPUT(ctypes.Structure):
+                _fields_ = [
+                    ("version", ctypes.c_uint32),
+                    ("width", ctypes.c_uint32),
+                    ("height", ctypes.c_uint32),
+                    ("rr", ctypes.c_float),
+                    ("flag", ctypes.c_uint32),
+                    ("type", ctypes.c_uint32),
+                ]
+
+            timing = ctypes.create_string_buffer(NV_TIMING_SIZE)
+            timing_input = NV_TIMING_INPUT()
+            timing_input.version = ctypes.sizeof(NV_TIMING_INPUT) | (1 << 16)
+            timing_input.width = int(w)
+            timing_input.height = int(h)
+            timing_input.rr = float(hz or 60)
+            timing_input.flag = 0
+            timing_input.type = 1  # NV_TIMING_OVERRIDE_AUTO
+            rc = call("GetTiming",
+                      [ctypes.c_uint32, ctypes.POINTER(NV_TIMING_INPUT), ctypes.c_void_p],
+                      display_id.value, ctypes.byref(timing_input), ctypes.byref(timing))
+            if rc != 0:
+                return False, "تعذر حساب توقيت الدقة بواسطة NVIDIA: " + error_text(rc)
+
+            # NV_CUSTOM_DISPLAY layout: 44-byte header, 96-byte NV_TIMING, final flags.
+            custom = ctypes.create_string_buffer(NV_CUSTOM_DISPLAY_SIZE)
+            import struct
+            struct.pack_into("<IIIII6f", custom, 0,
+                             NV_CUSTOM_DISPLAY_SIZE | (1 << 16),
+                             int(w), int(h), 0, NV_FORMAT_UNKNOWN,
+                             0.0, 0.0, 1.0, 1.0, 1.0, 1.0)
+            ctypes.memmove(ctypes.addressof(custom) + 44, ctypes.addressof(timing), NV_TIMING_SIZE)
+
+            ids = (ctypes.c_uint32 * 1)(display_id.value)
+            rc = call("Try", [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p],
+                      ids, 1, ctypes.byref(custom))
+            if rc != 0:
+                return False, "تعريف NVIDIA رفض اختبار الدقة %dx%d @ %dHz: %s" % (
+                    w, h, hz or 60, error_text(rc))
+
+            rc = call("Save", [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32],
+                      ids, 1, 1, 1)
+            if rc != 0:
+                call("Revert", [ctypes.c_void_p, ctypes.c_uint32], ids, 1)
+                return False, "تم اختبار الدقة لكن تعذر حفظها في تعريف NVIDIA: " + error_text(rc)
+
+            # بعد الحفظ ننهي وضع الاختبار المؤقت؛ الدقة المحفوظة تظل مسجلة.
+            revert_rc = call("Revert", [ctypes.c_void_p, ctypes.c_uint32], ids, 1)
+            if revert_rc != 0:
+                return True, "حُفظت الدقة في تعريف NVIDIA، لكن تعذر إنهاء وضع الاختبار: " + error_text(revert_rc)
+            return True, "تم إنشاء وحفظ %dx%d @ %dHz في تعريف NVIDIA." % (w, h, hz or 60)
+        finally:
+            call("Unload", [])
+    except Exception as exc:
+        return False, "تعذر إنشاء الدقة عبر NVIDIA NVAPI: %s" % exc
 
 
 # ----------------------------------------------------------------- registry

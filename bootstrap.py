@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -22,6 +23,8 @@ import traceback
 import urllib.error
 import urllib.request
 import zipfile
+
+import certifi
 
 # ======================= غيّر ده مرة واحدة =======================
 GITHUB_REPO = "ninjadiscord40-jpg/kunai-launcher"     # اسم-الحساب/اسم-المستودع
@@ -83,7 +86,9 @@ def _get(url, timeout=20):
     t = _token()
     if t:
         headers["Authorization"] = "Bearer " + t
-    return urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=timeout)
+    context = ssl.create_default_context(cafile=certifi.where())
+    request = urllib.request.Request(url, headers=headers)
+    return urllib.request.urlopen(request, timeout=timeout, context=context)
 
 
 def _rmtree(p):
