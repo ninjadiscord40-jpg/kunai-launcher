@@ -19,7 +19,10 @@ import urllib.error
 import urllib.request
 import zipfile
 
-import certifi
+try:
+    import certifi
+except ImportError:  # يسمح بتشغيل كود التطبيق مع bootstrap أقدم
+    certifi = None
 
 from config import CFG_DIR, PENDING_DIR
 
@@ -50,7 +53,8 @@ def _open(url, token="", timeout=15):
     headers = {"User-Agent": "CyberQuzmLauncher", "Accept": "application/vnd.github+json"}
     if token:
         headers["Authorization"] = "Bearer " + token
-    context = ssl.create_default_context(cafile=certifi.where())
+    context = (ssl.create_default_context(cafile=certifi.where())
+               if certifi is not None else ssl.create_default_context())
     request = urllib.request.Request(url, headers=headers)
     return urllib.request.urlopen(request, timeout=timeout, context=context)
 
