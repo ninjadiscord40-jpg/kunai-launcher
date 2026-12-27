@@ -104,6 +104,25 @@ class Engine:
         save_cfg(self.cfg)
         return self._run_bg(lambda: self._activate_job(w, h, hz))
 
+    def launch_game_without_resolution(self):
+        """يفتح GameLoop مباشرة بدون تغيير دقة الشاشة أو إعدادات المنظور."""
+        return self._run_bg(self._launch_game_without_resolution_job)
+
+    def _launch_game_without_resolution_job(self):
+        exe = self.game_exe()
+        if not os.path.isfile(exe):
+            self.open_settings()
+            raise UserError("مسار اللعبة مش موجود: %s — حدده من الإعدادات" % exe)
+        if dt.game_running():
+            self.log("اللعبة مفتوحة بالفعل.", "info")
+            return
+        self.log("بشغّل اللعبة بدون تغيير الدقة أو إعدادات المنظور ...", "info")
+        try:
+            subprocess.Popen([exe], cwd=os.path.dirname(exe))
+        except OSError as e:
+            raise UserError("ما قدرتش أشغّل اللعبة: %s" % e)
+        self.log("تم تشغيل اللعبة بدون تغيير إعدادات الشاشة ✔", "ok")
+
     def _activate_job(self, w, h, hz=None):
         self.apply_screen(w, h, hz)
         self.minimize()
