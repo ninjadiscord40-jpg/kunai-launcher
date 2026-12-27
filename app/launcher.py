@@ -605,9 +605,9 @@ class Launcher(QWidget):
         # عاوز حساب؟
         self.btn_account = QPushButton("عاوز حساب؟")
         self.btn_account.setObjectName("account")
-        self.btn_account.setCursor(Qt.PointingHandCursor)
-        self.btn_account.setFixedHeight(58)
-        self.btn_account.clicked.connect(self.on_account_clicked)
+        self.btn_account.setCursor(Qt.ArrowCursor)
+        self.btn_account.setFixedHeight(42)
+        self.btn_account.setEnabled(False)
         v.addWidget(self.btn_account)
 
         # السطر الأخير: الحالة + روابط
