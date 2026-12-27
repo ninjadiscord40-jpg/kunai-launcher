@@ -241,27 +241,30 @@ def nv_create_custom_resolution(w, h, hz):
                     ("type", ctypes.c_uint32),
                 ]
 
-            # اطلب من NVIDIA حساب التوقيت بدل تركيب NV_TIMING يدويًا.
+            # NVIDIA توثق AUTO فقط كخيار مدعوم حاليًا لـ NV_TIMING_OVERRIDE.
+            class NV_TIMING_INPUT(ctypes.Structure):
+                _fields_ = [
+                    ("version", ctypes.c_uint32),
+                    ("width", ctypes.c_uint32),
+                    ("height", ctypes.c_uint32),
+                    ("rr", ctypes.c_float),
+                    ("flag", ctypes.c_uint32),
+                    ("type", ctypes.c_uint32),
+                ]
+
             timing = ctypes.create_string_buffer(NV_TIMING_SIZE)
-            timing_errors = []
-            timing_ok = False
-            for override_type in (1, 6, 4):  # AUTO, CVT-RB, DMT-RB
-                timing_input = NV_TIMING_INPUT()
-                timing_input.version = ctypes.sizeof(NV_TIMING_INPUT) | (1 << 16)
-                timing_input.width = int(w)
-                timing_input.height = int(h)
-                timing_input.rr = float(hz or 60)
-                timing_input.flag = 0
-                timing_input.type = override_type
-                rc = call("GetTiming",
-                          [ctypes.c_uint32, ctypes.POINTER(NV_TIMING_INPUT), ctypes.c_void_p],
-                          display_id.value, ctypes.byref(timing_input), ctypes.byref(timing))
-                if rc == 0:
-                    timing_ok = True
-                    break
-                timing_errors.append(error_text(rc))
-            if not timing_ok:
-                return False, "تعذر حساب توقيت آمن لهذه الدقة بواسطة NVIDIA: " + " / ".join(timing_errors)
+            timing_input = NV_TIMING_INPUT()
+            timing_input.version = ctypes.sizeof(NV_TIMING_INPUT) | (1 << 16)
+            timing_input.width = int(w)
+            timing_input.height = int(h)
+            timing_input.rr = float(hz or 60)
+            timing_input.flag = 0
+            timing_input.type = 0  # NV_TIMING_OVERRIDE_AUTO
+            rc = call("GetTiming",
+                      [ctypes.c_uint32, ctypes.POINTER(NV_TIMING_INPUT), ctypes.c_void_p],
+                      display_id.value, ctypes.byref(timing_input), ctypes.byref(timing))
+            if rc != 0:
+                return False, "تعذر حساب توقيت الدقة بواسطة NVIDIA: " + error_text(rc)
 
             # NV_CUSTOM_DISPLAY layout: 44-byte header, 96-byte NV_TIMING, final flags.
             custom = ctypes.create_string_buffer(NV_CUSTOM_DISPLAY_SIZE)
