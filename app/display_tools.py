@@ -231,16 +231,6 @@ def nv_create_custom_resolution(w, h, hz):
                 return False, "تعذر تحديد الشاشة داخل تعريف NVIDIA: " + error_text(rc)
 
             # NV_TIMING_INPUT: version, width, height, refresh-rate, flags, override-type.
-            class NV_TIMING_INPUT(ctypes.Structure):
-                _fields_ = [
-                    ("version", ctypes.c_uint32),
-                    ("width", ctypes.c_uint32),
-                    ("height", ctypes.c_uint32),
-                    ("rr", ctypes.c_float),
-                    ("flag", ctypes.c_uint32),
-                    ("type", ctypes.c_uint32),
-                ]
-
             # NVIDIA توثق AUTO فقط كخيار مدعوم حاليًا لـ NV_TIMING_OVERRIDE.
             class NV_TIMING_INPUT(ctypes.Structure):
                 _fields_ = [
@@ -269,7 +259,7 @@ def nv_create_custom_resolution(w, h, hz):
             # NV_CUSTOM_DISPLAY layout: 44-byte header, 96-byte NV_TIMING, final flags.
             custom = ctypes.create_string_buffer(NV_CUSTOM_DISPLAY_SIZE)
             import struct
-            struct.pack_into("<IIIII4fff", custom, 0,
+            struct.pack_into("<IIIII6f", custom, 0,
                              NV_CUSTOM_DISPLAY_SIZE | (1 << 16),
                              int(w), int(h), 0, NV_FORMAT_UNKNOWN,
                              0.0, 0.0, 1.0, 1.0, 1.0, 1.0)
