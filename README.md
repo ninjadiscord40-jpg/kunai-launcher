@@ -62,8 +62,7 @@ py -m pip install --upgrade pyinstaller
 py -m PyInstaller --noconsole --onefile --uac-admin --name KunaiLauncher kunai_launcher.py
 ```
 
-Before building, put adb in `tools\` in the project: `adb.exe`, `AdbWinApi.dll` and
-`AdbWinUsbApi.dll`. They are not in this repository.
+The adb binaries and tools live in `tools/` beside the exe; the launcher checks GameLoop's folder first, then `tools/adb.exe` beside the exe.
 
 After a build:
 
