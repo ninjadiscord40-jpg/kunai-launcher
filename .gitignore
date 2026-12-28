@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.pyc
+
+# Build output
+dist/
+build/
+*.spec
+
+# Local runtime files (never committed)
+key.txt
+settings/
+accounts.json
+errors.txt

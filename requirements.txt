@@ -1,3 +1,4 @@
-PySide6-Essentials
+# مفيش مكتبات خارجية.
+# البرنامج بيستخدم Python القياسي بس (tkinter + urllib + ctypes).
+# اللي محتاجينه وقت البناء بس:
 pyinstaller
-certifi>=2024.2.2
