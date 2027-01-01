@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+from xml.etree import ElementTree
 
 from . import config
 from . import taps as taps_module
@@ -36,9 +37,14 @@ PAGE_LOAD_WAIT  = 4                   # ثواني استنى صفحة تحمّ�
 TYPE_DELAY      = 1.0                 # ثواني بعد ما نلمس الخانة قبل الكتابة
 STEP_DELAY      = 2                   # وقفة قصيرة بعد أي خطوة
 GAME_SCREEN_TIMEOUT = 90              # أقصى استنى لشاشة اللعبة
-STEP_TIMEOUT = 30                     # أقصى استنى لحد ما الشاشة تتغير بعد أي خطوة
+STEP_TIMEOUT = 20                     # (تشخيص) أقصى استنى لتغيّر الشاشة
+GAME_FRONT_WAIT = 2                   # بعد ما نفتح اللعبة: وقفة ثابتة قبل أول دوسة
+GOOGLE_PAGE_WAIT = 3                  # بعد دوسة «Sign in with Google»: وقفة لصفحة جوجل
+PASSWORD_PAGE_WAIT = 2.5              # بين الإيميل والباسورد (نفس الـ WebView)
+AFTER_STEP_WAIT = 1.5                   # وقفة بعد أي تسليم
+DEBUG_UI = False                      # تشخيص اختياري: يقرا الشاشة ويطبعها (مش في المسار العادي)
 POLL_SECONDS = 1                      # كل قد إيه بنبص على الشاشة
-KEYBOARD_TIMEOUT = 15                 # أقصى استنى لظهور الكيبورد
+KEYBOARD_TIMEOUT = 4                  # أقصى استنى لظهور الكيبورد
 
 ADB_PORTS = (5555, 5554, 5556, 5557, 5558, 5565, 5575, 7555, 62001)
 
@@ -70,6 +76,15 @@ def adb_path():
             _adb_path = path
             return _adb_path
     _adb_path = candidates[0]
+    return _adb_path
+
+
+def pinned_path():
+    """المسار اللي اتثبت بالنداء set_adb_path (أو فاضي لو لسه ما اتثبتش).
+
+    الواجهة بتثبته مرة واحدة عند بدء البرنامج، وكل حاجة بعد كده بتستخدمه:
+    مفيش نسختين adb بيتخانقوا على نفس السيرفر (tools بتاع البرنامج وبتاع GameLoop).
+    """
     return _adb_path
 
 
@@ -253,7 +268,7 @@ def wait_game_screen(log=print, timeout=GAME_SCREEN_TIMEOUT, should_stop=lambda:
         if game_in_front(log):
             log("شاشة اللعبة جاهزة: %s" % current_focus(log))
             return True
-        time.sleep(2)
+        time.sleep(1)
     log("الشاشة ما جاهزش في %d ثانية - مش بدوس أي حاجة" % timeout)
     return False
 
@@ -335,14 +350,21 @@ def _changed_signals(before, now):
     return "+".join(fired)
 
 
+def screen_state_fast(log=print):
+    """حالة الشاشة بسرعة: النافذة والنشاط بس - من غير screencap (ده اللي كان ببطّأ كل خطوة)."""
+    return {"focus": current_focus(lambda *_a, **_k: None),
+            "activity": resumed_activity(lambda *_a, **_k: None)}
+
+
 def wait_screen_change(before, log=print, timeout=STEP_TIMEOUT, should_stop=lambda: False):
-    """بستنى الشاشة تتغير: بالصورة أو بالنافذة/النشاط. بترجع اسم الإشارة أو ""."""
-    end = time.time() + timeout
-    while time.time() < end:
+    """بستنى الشاشة تتغير (النافذة/النشاط). بترجع اسم الإشارة أو ""."""
+    attempts = max(1, int(timeout / max(POLL_SECONDS, 0.1)))
+    for index in range(attempts):
         if should_stop():
             return ""
-        time.sleep(POLL_SECONDS)
-        fired = _changed_signals(before, screen_state(log))
+        if index:
+            time.sleep(POLL_SECONDS)
+        fired = _changed_signals(before, screen_state_fast(log))
         if fired:
             return fired
     return ""
@@ -394,26 +416,81 @@ def _tap_step(taps, name, size, log):
     return point
 
 
+# أماكن نجربها حول الخانة لو أول دوسة ما ظبطتش التركيز: النص، وبعدين فوق/تحت
+# بحوالي 2% من الطول (14 بكسل على 720)، وبعدين شمال شوية. الخانة عند جوجل صغيرة
+# وثابتة المقاس، فنسبة واحدة مش مضمونة على كل دقة - اللفة دي بتلاقيها.
+FOCUS_TRIES = ((0.0, 0.0), (0.0, -0.020), (0.0, 0.020), (-0.060, 0.0))
+
+
+def _focus_field(taps, name, size, log):
+    """دوس على الخانة لحد ما الكيبورد يظهر - يعني التركيز وصل فعلاً - وبعدها بس نكتب.
+
+    خانة جوجل مش بتتحدد لوحدها: لازم دوسة جوه الصندوق بالظبط. لو الدوسة ضاعت
+    (الصفحة لسه بترسم أو المكان مش مظبوط) بندوس على مكان قريب وبنجرب تاني.
+    """
+    base = taps.get(name)
+    if not base:
+        log("خطوة ناقصة في taps.json: %s" % name)
+        return None
+    point = None
+    for index, (dx, dy) in enumerate(FOCUS_TRIES, start=1):
+        fraction = (min(max(base[0] + dx, 0.0), 1.0), min(max(base[1] + dy, 0.0), 1.0))
+        point = px(fraction, size)
+        tap(fraction, size, log)
+        if wait_keyboard(log, timeout=1.5):
+            if index > 1:
+                log("%s: التركيز وصل بعد محاولة %d" % (name, index))
+            return point
+        log("%s: مفيش تركيز (محاولة %d) - بجرب مكان قريب" % (name, index))
+        time.sleep(0.3)
+    log("%s: مفيش تركيز بعد %d محاولات - هكتب على أي حال" % (name, len(FOCUS_TRIES)))
+    return point
+
+
 def _type_step(taps, field, value, next_name, size, log, label):
-    """دوس على خانة، استنى الكيبورد، اكتب، وبعدين Next."""
-    point = _tap_step(taps, field, size, log)
+    """دوسة على الخانة، كتابة، وEnter - وبس.
+
+    مفيش أي فحص للشاشة ولا للكيبورد، ومفيش دوسة على زر Next (Enter بيسلّم النموذج
+    ومش بيغلط مكانه لو الكيبورد مفتوح). وزر الرجوع ممنوع تمامًا: بيقفل صفحة
+    تسجيل الدخول كلها ويرجّع من ببجي «فشل تسجيل الدخول Android-Google-2500/17».
+    """
+    point = _focus_field(taps, field, size, log)
     if not point:
+        log("خطوة ناقصة في taps.json: %s" % field)
         return None, ""
-    if not wait_keyboard(log):
-        return point, "الكيبورد ما ظهريش"
     type_text(value, log)
-    time.sleep(1)
-    if keyboard_shown(log):
-        adb(["shell", "input", "keyevent", "4"], log=log)   # BACK بيقفل الكيبورد
-        time.sleep(1)
-    _tap_step(taps, next_name, size, log)
+    time.sleep(0.4)
+    adb(["shell", "input", "keyevent", "66"], log=log)     # Enter = التالي
+    log("%s: اتداس وكتب واتسلّم" % label)
     return point, ""
 
 
-def sign_in(email, password, log=print, should_stop=lambda: False):
-    """بيسجل الدخول خطوة خطوة: كل خطوة بتستنى الشاشة تتغير قبل اللي بعدها.
+def _type_into(node, value, log, label):
+    """دوس على الخانة اللي اتلقت من الشاشة، اكتب، وسلّم بـ Enter."""
+    x, y = node["center"]
+    tap_px(x, y, log)
+    if not wait_keyboard(log):
+        log("تحذير: الكيبورد ما ظهرش (%s) - هكتب على أي حال" % label)
+    type_text(value, log)
+    time.sleep(0.5)
+    adb(["shell", "input", "keyevent", "66"], log=log)     # Enter = التالي
+    time.sleep(1.2)
 
-    بيرجع True لو كل الخطوات عدت، و False لو وقف في النص (وبيحفظ صورة للشاشة).
+
+def _save_fail(index, log=print):
+    """صورة الشاشة وقت الفشل - عشان نعرف الشاشة كانت واقفة فين."""
+    path = save_screen(os.path.join(config.settings_dir(), "fail_step_%d.png" % index), log)
+    if path:
+        log("صورة الفشل: %s" % path)
+    return path
+
+
+def sign_in(email, password, log=print, should_stop=lambda: False):
+    """تسلسل ثابت: جوجل → الإيميل → الباسورد، بدوسات وكتابة ووقفات قصيرة.
+
+    مفيش انتظار لتغيّر الشاشة ولا قراءة لها في المسار العادي: بندوس على الأماكن
+    اللي في taps.json بالترتيب وبنكتب. التشخيص (قراءة الشاشة وطباعتها) متاح لو
+    DEBUG_UI اتفعّل، وبيفضل اختياري - مبيأثرش على التسلسل.
     """
     size = screen_size(log)
     if not size:
@@ -422,55 +499,25 @@ def sign_in(email, password, log=print, should_stop=lambda: False):
     taps = taps_module.load_taps(log)
 
     launch_pubg(log)
-    if not wait_game_screen(log, should_stop=should_stop):
-        return False
+    time.sleep(GAME_FRONT_WAIT)
 
-    # التلات خطوات بس (بطلب منه): جوجل، الإيميل، الباسورد.
-    # agree/accept/swipe لسه موجودين في taps.json لو احتاجهم بعدين، بس مش بيتنفذوا.
-    steps = [
-        ("tap", "google_button", "Sign in with Google"),
-        ("type", "email_field", "next_button"),
-        ("type", "password_field", "next_button"),
-    ]
+    _tap_step(taps, "google_button", size, log)
+    time.sleep(GOOGLE_PAGE_WAIT)
 
-    for index, (kind, name, label) in enumerate(steps, start=1):
-        if should_stop():
-            return False
-        before = screen_state(log)
-        detail = ""
-        point = None
-        if kind == "tap":
-            point = _tap_step(taps, name, size, log)
-            detail = "تاب على %s (%d, %d)" % (name, point[0], point[1]) if point else ""
-        elif kind == "type":
-            value = email if name == "email_field" else password
-            who = ("كتبت الإيميل: %s" % email) if name == "email_field" else "كتبت الباسورد"
-            point, note = _type_step(taps, name, value, "next_button", size, log, who)
-            if point is None:
-                log("خطوة %d: %s مش موجود في taps.json - وقفت هنا" % (index, name))
-                return False
-            detail = "تاب على %s (%d, %d)، %s" % (name, point[0], point[1], who)
-            if note:
-                detail += "، %s" % note
-        else:
-            start_point = _point(taps, "swipe_start", size)
-            end_point = _point(taps, "swipe_end", size)
-            swipe(taps["swipe_start"], taps["swipe_end"], size, log=log)
-            detail = "سحبة من (%d, %d) لـ (%d, %d)" % (start_point + end_point)
+    _type_step(taps, "email_field", email, "next_button", size, log, "الإيميل")
+    time.sleep(PASSWORD_PAGE_WAIT)
 
-        changed = wait_screen_change(before, log, should_stop=should_stop)
-        if changed:
-            log("خطوة %d: %s - الشاشة اتغيرت (%s)" % (index, detail, changed))
-        else:
-            log("خطوة %d: %s - الشاشة ما اتغيرتش بعد %d ثانية (البصمة والنافذة زي "
-                "ما هما) - وقفت هنا" % (index, detail, STEP_TIMEOUT))
-            path = save_screen(os.path.join(config.settings_dir(),
-                                            "fail_step_%d.png" % index), log)
-            if path:
-                log("صورة الفشل: %s" % path)
-            return False
+    _type_step(taps, "password_field", password, "next_button", size, log, "الباسورد")
+    time.sleep(AFTER_STEP_WAIT)
 
-    log("خلصت الخطوات التلاتة - الإيميل والباسورد اتكتبوا، والباقي على اللعبة")
+    if DEBUG_UI:
+        try:
+            nodes = ui_dump(lambda *_a, **_k: None)
+            log("تشخيص الشاشة: %s" % (ui_texts(nodes) or "—"))
+        except Exception as exc:
+            log("تشخيص الشاشة فشل: %s" % exc)
+
+    log("خلصت الخطوات التلاتة - الباقي على اللعبة")
     return True
 
 
@@ -492,6 +539,6 @@ def wait_for_emulator(timeout=180, log=print, should_stop=lambda: False):
             return False
         if emulator_booted():
             return True
-        time.sleep(3)
+        time.sleep(1)
     log("المحاكي ما جهزش في الوقت المحدد")
     return False

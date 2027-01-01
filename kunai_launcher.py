@@ -37,6 +37,10 @@ EMU_SIZE_TTL = 5.0                    # كاش مقاس المحاكي (ثوان
 CONFIRM_MS = 3000                     # تأكيد «فتح حساب»: الدوسة التانية لازم تكون خلال 3 ثواني
 GATE_LOG_EVERY_S = 60                 # سطر البوابة يتكتب في السجل أول ما يتغير وبعدها كل دقيقة
 ADB_CONNECT_EVERY_S = 20              # لو adb مش شايف المحاكي: نحاول نوصله كل 20 ثانية (في الخلفية)
+BOOT_WAIT_S = 180                     # بعد تشغيل المحاكي: بنستنى adb لحد 3 دقايق
+BOOT_LINE = "المحاكي بيقلع... استنى"   # السطر اللي تحت الزرار وقت الانتظار
+ADB_RETRY_LOG_EVERY_S = 60            # سطر واحد كل دقيقة عن محاولات adb الفاشلة
+BOOT_RETRY_COOLDOWN_S = 60            # بين حلقة انتظار وحلقة: دقيقة
 WATCHDOG_STALL_S = 5.0                # لو الواجهة ما دقّتش 5 ثواني وجوب شغال، نسجل سطر
 
 # ------------------------------------------------------------------ نوافذ ويندوز
@@ -478,10 +482,16 @@ class App:
         self._hotkey_thread_id = None
         self.adb_preparing = False
 
-        # adb: بتاع GameLoop الأول لو موجود، وإلا بتاعنا
+        # adb: بتاع GameLoop الأول لو موجود، وإلا بتاعنا - وبيتثبت هنا مرة واحدة
         self.adb_binary, self.adb_source = adb_boot.choose_adb(
             self.engine.settings, lambda *_a, **_k: None)
+        if self.adb_binary:
+            adb.set_adb_path(self.adb_binary)     # مفيش نسختين adb بعد كده
         self._adb_checked_at = time.time()
+        self._boot_until = 0.0                    # المحاكي بيقلع لحد الوقت ده
+        self._boot_job = None
+        self._boot_next_try = 0.0
+        self._adb_log_at = 0.0
 
         # المقاس الطبيعي: اللي البرنامج سجله قبل أي تغيير، مش الخانات اللي فوق
         self.natural_captured = self.capture_natural_size()
@@ -530,6 +540,7 @@ class App:
                                                      lambda *_a, **_k: None)
                 if binary:
                     self.adb_binary, self.adb_source = binary, source
+                    adb.set_adb_path(binary)
                     return True
         except Exception:
             pass
@@ -1045,6 +1056,8 @@ class App:
         except Exception:
             running = False
         if not running:
+            if self.booting():
+                return False, BOOT_LINE
             return False, "مش جاهز: المحاكي مش شغال"
         try:
             mode = pubg_res.current_mode()
@@ -1057,13 +1070,20 @@ class App:
                            % (mode[0], mode[1], base_w, base_h))
         status, emu = self.emulator_mode()
         if status == "no_device":
+            if self.booting():
+                return False, BOOT_LINE       # المحاكي لسه بيقلع: استنى بدل ما نقول مش شايفه
+            if self.start_boot_watch_if_due():
+                # اللعبة مفتوحة (من هنا أو بإيده) وadb لسه ما شافهاش: بنستنى لوحدنا
+                return False, BOOT_LINE
             self.request_adb_connect()        # نحاول نوصله في الخلفية (مش بنفتح البوابة)
             return False, "مش جاهز: adb مش شايف المحاكي"
         if status != "ok" or not emu:
             return False, "مش جاهز: مقدرتش أقرا مقاس المحاكي"
         if (int(emu[0]), int(emu[1])) != (base_w, base_h):
-            return False, ("مش جاهز: مقاس المحاكي %dx%d - لازم %dx%d"
-                           % (emu[0], emu[1], base_w, base_h))
+            # مقاس المحاكي مش زي المقاس الطبيعي: البوابة بتفتح برضه (الدوسات بالنسب)،
+            # بس السطر بيقول المقاسين عشان لو الضغطات راحت بعيد يبقى السبب واضح.
+            return True, ("جاهز: المحاكي %dx%d (المقاس الطبيعي %dx%d)"
+                          % (emu[0], emu[1], base_w, base_h))
         return True, "جاهز: سطح المكتب والمحاكي %dx%d" % (base_w, base_h)
 
     def request_adb_connect(self):
@@ -1071,6 +1091,8 @@ class App:
 
         البوابة نفسها ما بتتفتحش من ده: ده بس بيخلي الفحص يقدر يشوف المحاكي.
         """
+        if self.booting():
+            return                            # حلقة انتظار الإقلاع شغالة بدلنا
         now = time.time()
         if self._adb_connecting or now - self._adb_connect_at < ADB_CONNECT_EVERY_S:
             return
@@ -1079,7 +1101,10 @@ class App:
 
         def work():
             try:
-                ok = adb_boot.ensure_connected(self.engine.settings, lambda *_a, **_k: None)
+                ok = adb_boot.ensure_connected(self.engine.settings,
+                                               lambda *_a, **_k: None)
+                if not ok:
+                    self._log_adb_retry()
                 if ok:
                     self._emu_cache = None
                     self.events.put(("log", "adb بقى شايف المحاكي - البوابة هتقرا المقاس", "ok"))
@@ -1098,6 +1123,69 @@ class App:
         except Exception as exc:
             self._adb_connecting = False
             config.write_error("ui/adb-connect-start", exc)
+
+    # ---------------------------------------------------------------- إقلاع المحاكي
+    def booting(self):
+        """المحاكي بيتقلع دلوقتي؟ (بعد «العب»/«تنفيذ» بنستنى adb بدل ما نقول مش شايفه)."""
+        return time.time() < self._boot_until
+
+    def _log_adb_retry(self):
+        """سطر واحد كل دقيقة: adb لسه مش شايف المحاكي (مش كل 20 ثانية)."""
+        now = time.time()
+        if now - self._adb_log_at < ADB_RETRY_LOG_EVERY_S:
+            return
+        self._adb_log_at = now
+        self.events.put(("log", "adb لسه مش شايف المحاكي - بحاول تاني لوحده كل 20 ثانية",
+                         "info"))
+
+    def start_boot_watch_if_due(self):
+        """نبدأ حلقة انتظار adb لو مفيش واحدة شغالة (سواء اللعبة اتفتحت من هنا أو بإيده)."""
+        if self._boot_job is not None or self.adb_preparing:
+            return False
+        if time.time() < self._boot_next_try:
+            return False
+        self._boot_next_try = time.time() + BOOT_RETRY_COOLDOWN_S
+        self._start_boot_watch()
+        return True
+
+    def _start_boot_watch(self):
+        """بعد تشغيل المحاكي: نستنى adb يشوفه (لحد 3 دقايق) والسطر يقول «بيقلع... استنى».
+
+        من غير ده، السطر كان بيفضل «adb مش شايف المحاكي» طول ما المحاكي بيقلع،
+        والمستخدم كان بيقفل اللعبة من التاسك مانجر ويشغّل adb بإيده عشان الزرار يفتح.
+        """
+        self._boot_until = time.time() + BOOT_WAIT_S
+        if self._boot_job is not None or self.adb_preparing:
+            return
+
+        def work():
+            try:
+                ok = adb_boot.prepare(self.engine.settings, self.log_threadsafe,
+                                      wait_seconds=BOOT_WAIT_S)
+                if ok:
+                    self._emu_cache = None
+                    self.log_threadsafe("المحاكي جاهز على adb", "ok")
+                else:
+                    self.log_threadsafe("adb مش شايف المحاكي بعد %d ثانية - شغّل ببجي من "
+                                        "«العب» تاني أو بص على settings\\errors.txt"
+                                        % BOOT_WAIT_S, "err")
+            except Exception as exc:
+                config.write_error("ui/boot-watch", exc)
+            finally:
+                self._boot_until = 0.0
+                self._boot_job = None
+                try:
+                    enabled, hint = self.account_gate()
+                except Exception:
+                    enabled, hint = False, ""
+                self.events.put(("gate", enabled, hint))
+
+        try:
+            self._boot_job = threading.Thread(target=work, daemon=True)
+            self._boot_job.start()
+        except Exception as exc:
+            self._boot_job = None
+            config.write_error("ui/boot-watch-start", exc)
 
     def emulator_mode(self):
         """("حالة", (عرض, طول)) لمقاس المحاكي من adb، بكاش 5 ثواني.
@@ -1411,10 +1499,13 @@ class App:
                 pass
 
     def on_launch_game(self):
-        self.engine.launch_game()
+        if self.engine.launch_game():
+            self._start_boot_watch()          # المحاكي بيقلع: السطر بيقول استنى
 
     def on_apply(self):
-        self.engine.apply_perspective(self.w_var.get(), self.h_var.get(), self.fps_var.get())
+        if self.engine.apply_perspective(self.w_var.get(), self.h_var.get(),
+                                         self.fps_var.get()):
+            self._start_boot_watch()          # «تنفيذ» بيعيد تشغيل المحاكي برضه
 
     def on_open_account(self):
         """«فتح حساب»: أول دوسة بتسلّح الزرار، والتانية (خلال 3 ثواني) بتشغّل.

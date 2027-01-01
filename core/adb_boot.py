@@ -67,6 +67,18 @@ def find_gameloop_adb(settings):
     return ""
 
 
+def current_binary(settings, log=print):
+    """adb اللي البرنامج ثبته عند البدء لو موجود، وإلا بنختار من الأول.
+
+    التثبيت ده اللي بيمنع إن نداء يشتغل بـ tools\\adb.exe ونداء تاني بـ adb بتاع
+    GameLoop: النسختين بيقفلوا سيرفر بعض ("adb server is out of date. killing").
+    """
+    pinned = adb.pinned_path()
+    if pinned and os.path.isfile(pinned):
+        return pinned, "adb المثبّت في البرنامج"
+    return choose_adb(settings, log)
+
+
 def choose_adb(settings, log=print):
     """(المسار, مصدره) - adb بتاع GameLoop الأول، وإلا adb بتاع البرنامج."""
     game_adb = find_gameloop_adb(settings)
@@ -174,7 +186,7 @@ def ensure_connected(settings, log=print):
     مش بيعمل حاجة من اللي بيعملها prepare: مفيش قتل عمليات ومفيش تنضيف تمب.
     ده اللي بيخلي البوابة تقدر تقرا مقاس المحاكي من غير ما تلمس حاجة.
     """
-    binary, _source = choose_adb(settings, QUIET)
+    binary, _source = current_binary(settings, QUIET)
     if not binary:
         return False
     adb.set_adb_path(binary)
@@ -196,7 +208,7 @@ def ensure_connected(settings, log=print):
 
 def prepare(settings, log=print, wait_seconds=WAIT_SECONDS):
     """بيجهّز adb للمحاكي. بيرجع True لو فيه جهاز ظاهر في الآخر."""
-    binary, source = choose_adb(settings, log)
+    binary, source = current_binary(settings, log)
     if not binary:
         log("مفيش adb.exe - حطه في فولدر tools جانب البرنامج", "err")
         return False

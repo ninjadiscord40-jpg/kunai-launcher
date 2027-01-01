@@ -18,7 +18,7 @@ import time
 from . import adb, config, game, nvpanel, pubg_res
 from .supabase import Supabase, SupabaseError
 
-EMULATOR_SETTLE = 12          # ثواني زيادة بعد ما المحاكي يجهز قبل أول ضغطة
+EMULATOR_SETTLE = 4           # ثواني زيادة بعد ما المحاكي يجهز قبل أول ضغطة
 HEARTBEAT_SECONDS = 60        # كل دقيقة «أنا لسه شغال» (القاعدة بتحرر بعد 3 دقايق سكوت)
 CONFIRM_SECONDS = 15          # مدة تأكيد الدقة قبل ما ترجع لوحدها
 
@@ -108,7 +108,8 @@ class Engine:
         if not ready:
             raise UserError(reason + " — افتح الملف وحط القيم.")
         if self._sb is None:
-            self._sb = Supabase(config.SUPABASE_URL, config.SUPABASE_ANON_KEY, config.CAFE_KEY)
+            url, anon, cafe = config.supabase_keys()      # settings\\keys.json لو موجود
+            self._sb = Supabase(url, anon, cafe)
         return self._sb
 
     # ============================================================ تشغيل اللعبة

@@ -400,19 +400,21 @@ class UiSmokeTest(unittest.TestCase):
                          "جاهز: سطح المكتب والمحاكي 1920x1080")
 
     def test_gate_line_names_the_emulator_size(self):
+        """مقاس المحاكي مش زي الطبيعي: البوابة بتفتح (الدوسات بالنسب) والسطر بيقول المقاسين."""
         self.app.engine.settings["base_width"] = 1920
         self.app.engine.settings["base_height"] = 1080
         with mock.patch.object(self.ui.pubg_res, "game_running", return_value=True), \
              mock.patch.object(self.ui.pubg_res, "current_mode", return_value=(1920, 1080, 60)), \
              mock.patch.object(self.app, "emulator_mode", return_value=("ok", (1280, 720))):
             self.app.refresh_account_gate()
-        self.assertEqual(self.app.open_btn.kw["state"], "disabled")
+        self.assertEqual(self.app.open_btn.kw["state"], "normal")
         self.assertEqual(self.app.gate_label.kw["text"],
-                         "مش جاهز: مقاس المحاكي 1280x720 - لازم 1920x1080")
+                         "جاهز: المحاكي 1280x720 (المقاس الطبيعي 1920x1080)")
 
     def test_gate_line_says_adb_is_not_connected_not_a_size_mismatch(self):
         self.app.engine.settings["base_width"] = 1920
         self.app.engine.settings["base_height"] = 1080
+        self.app._boot_next_try = time.time() + 60      # حلقة انتظار خلصت ولسه في تهدئة
         with mock.patch.object(self.ui.pubg_res, "game_running", return_value=True), \
              mock.patch.object(self.ui.pubg_res, "current_mode", return_value=(1920, 1080, 60)), \
              mock.patch.object(self.app, "emulator_mode", return_value=("no_device", None)):
@@ -420,9 +422,49 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(self.app.open_btn.kw["state"], "disabled")
         self.assertEqual(self.app.gate_label.kw["text"], "مش جاهز: adb مش شايف المحاكي")
 
+    def test_gate_line_says_the_emulator_is_booting(self):
+        self.app.engine.settings["base_width"] = 1920
+        self.app.engine.settings["base_height"] = 1080
+        self.app._boot_until = time.time() + 60          # المحاكي لسه بيقلع
+        with mock.patch.object(self.ui.pubg_res, "game_running", return_value=True), \
+             mock.patch.object(self.ui.pubg_res, "current_mode", return_value=(1920, 1080, 60)), \
+             mock.patch.object(self.app, "emulator_mode", return_value=("no_device", None)), \
+             mock.patch.object(self.app, "request_adb_connect") as connect:
+            self.app.refresh_account_gate()
+        self.assertEqual(self.app.open_btn.kw["state"], "disabled")
+        self.assertEqual(self.app.gate_label.kw["text"], "المحاكي بيقلع... استنى")
+        connect.assert_not_called()                       # حلقة الإقلاع هي اللي بتحاول
+
+    def test_gate_line_says_booting_while_the_process_is_down(self):
+        self.app.engine.settings["base_width"] = 1920
+        self.app.engine.settings["base_height"] = 1080
+        self.app._boot_until = time.time() + 60
+        with mock.patch.object(self.ui.pubg_res, "game_running", return_value=False):
+            self.app.refresh_account_gate()
+        self.assertEqual(self.app.gate_label.kw["text"], "المحاكي بيقلع... استنى")
+
+    def test_launching_starts_the_boot_watch(self):
+        with mock.patch.object(self.app.engine, "launch_game", return_value=True), \
+             mock.patch.object(self.app, "_start_boot_watch") as watch:
+            self.app.on_launch_game()
+        watch.assert_called_once_with()
+
+    def test_no_adb_device_starts_the_boot_watch_even_when_the_game_was_opened_by_hand(self):
+        """مش مهم مين فتح اللعبة: البرنامج بيستنى adb لوحده ويقول «بيقلع... استنى»."""
+        self.app.engine.settings["base_width"] = 1920
+        self.app.engine.settings["base_height"] = 1080
+        with mock.patch.object(self.ui.pubg_res, "game_running", return_value=True), \
+             mock.patch.object(self.ui.pubg_res, "current_mode", return_value=(1920, 1080, 60)), \
+             mock.patch.object(self.app, "emulator_mode", return_value=("no_device", None)), \
+             mock.patch.object(self.app, "_start_boot_watch") as watch:
+            self.app.refresh_account_gate()
+        self.assertEqual(self.app.gate_label.kw["text"], "المحاكي بيقلع... استنى")
+        watch.assert_called_once_with()
+
     def test_no_adb_device_starts_a_quiet_connect_attempt(self):
         self.app.engine.settings["base_width"] = 1920
         self.app.engine.settings["base_height"] = 1080
+        self.app._boot_next_try = time.time() + 60      # بعد حلقة الانتظار: المحاولة الصامتة
         with mock.patch.object(self.ui.pubg_res, "game_running", return_value=True), \
              mock.patch.object(self.ui.pubg_res, "current_mode", return_value=(1920, 1080, 60)), \
              mock.patch.object(self.app, "emulator_mode", return_value=("no_device", None)), \

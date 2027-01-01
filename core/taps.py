@@ -14,13 +14,20 @@ from . import config
 # القيم دي متقاسة من شاشات المحطة (تقريب 1-2%) - عدّلها هنا أو في settings\taps.json
 DEFAULT_TAPS = {
     "google_button": [0.320, 0.760],     # Sign in with Google في شاشة الدخول
-    "email_field": [0.500, 0.490],       # خانة الإيميل في شاشة حساب جوجل
+    "email_field": [0.500, 0.483],       # خانة الإيميل في شاشة حساب جوجل (نص الخانة بالظبط)
     "next_button": [0.640, 0.590],       # زر Next (شاشة الإيميل وشاشة الباسورد)
-    "password_field": [0.500, 0.470],    # خانة الباسورد
+    "password_field": [0.500, 0.458],    # خانة الباسورد (نص الخانة بالظبط)
     "agree": [0.824, 0.568],             # I agree بعد السحبة
     "accept": [0.919, 0.921],            # ACCEPT
     "swipe_start": [0.500, 0.750],       # بداية سحبة لفوق
     "swipe_end": [0.500, 0.250],         # نهاية السحبة
+}
+
+# القيم الافتراضية القديمة (قبل ما نضبطها على صندوق الخانة نفسه): لو الملف على
+# الجهاز لسه فيها بنستخدم الجديدة بدل ما نطلب من المستخدم يمسح taps.json.
+OLD_DEFAULTS = {
+    "email_field": [0.500, 0.490],
+    "password_field": [0.500, 0.470],
 }
 
 NOTE = ("x و y كنسبة من مقاس الشاشة (0..1). عدّل رقم وادوس «فتح حساب» تاني، مفيش بناء. "
@@ -73,5 +80,9 @@ def load_taps(log=print, path=None):
         data = {}
     taps = {}
     for name, default in DEFAULT_TAPS.items():
-        taps[name] = tuple(_clean(data.get(name, default), default))
+        value = data.get(name, default)
+        old = OLD_DEFAULTS.get(name)
+        if old and list(_clean(value, default)) == list(_clean(old, old)):
+            value = default                      # قيمة افتراضية قديمة: نستخدم الجديدة
+        taps[name] = tuple(_clean(value, default))
     return taps

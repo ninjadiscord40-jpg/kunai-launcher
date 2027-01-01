@@ -197,17 +197,47 @@ def key_ok(entered, path=None):
 
 
 # ------------------------------------------------------------------ مفاتيح Supabase
+def keys_path():
+    """settings\\keys.json - مفاتيح Supabase جنب البرنامج (اختياري)."""
+    return os.path.join(settings_dir(), "keys.json")
+
+
+def _keys_file():
+    """اللي في settings\\keys.json لو موجود، وإلا dict فاضي."""
+    try:
+        with open(keys_path(), "r", encoding="utf-8") as handle:
+            loaded = json.load(handle)
+    except Exception:
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def supabase_keys():
+    """(الرابط, المفتاح العام, مفتاح الكافيه).
+
+    الأولوية لملف settings\\keys.json لو موجود (عشان المفاتيح تفضل بره الكود
+    وبره الريبو، والـ exe يتبني من نسخة فيها placeholders)، وبعده القيم اللي فوق.
+    """
+    data = _keys_file()
+    url = str(data.get("supabase_url") or SUPABASE_URL or "").strip()
+    anon = str(data.get("supabase_anon_key") or SUPABASE_ANON_KEY or "").strip()
+    cafe = str(data.get("cafe_key") or CAFE_KEY or "").strip()
+    return url, anon, cafe
+
+
 def keys_ready():
     """(جاهز؟, سبب المشكلة). لو المفاتيح فاضية بنقول للمستخدم بالظبط إيه الناقص."""
+    url, anon, cafe = supabase_keys()
     missing = []
-    if not str(SUPABASE_URL).strip():
+    if not url or "YOUR-PROJECT" in url:
         missing.append("SUPABASE_URL")
-    if not str(SUPABASE_ANON_KEY).strip():
+    if not anon or anon == "YOUR-SUPABASE-ANON-KEY":
         missing.append("SUPABASE_ANON_KEY")
-    if not str(CAFE_KEY).strip():
+    if not cafe or cafe == "YOUR-CAFE-KEY":
         missing.append("CAFE_KEY")
     if missing:
-        return False, "المفاتيح دي فاضية في core/config.py: " + ", ".join(missing)
+        return False, ("المفاتيح دي فاضية في core/config.py أو settings\\keys.json: "
+                       + ", ".join(missing))
     return True, ""
 
 

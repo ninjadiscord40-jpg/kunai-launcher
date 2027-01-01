@@ -130,6 +130,30 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
+    def test_keys_file_wins_over_the_source(self):
+        """settings\\keys.json بيغلب القيم اللي في core/config.py (مفاتيح بره الكود)."""
+        path = os.path.join(self.tmp, "keys.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump({"supabase_url": "https://x.supabase.co",
+                       "supabase_anon_key": "anon",
+                       "cafe_key": "cafe"}, handle)
+        with mock.patch.object(config, "keys_path", return_value=path):
+            self.assertEqual(config.supabase_keys(),
+                             ("https://x.supabase.co", "anon", "cafe"))
+            self.assertEqual(config.keys_ready(), (True, ""))
+
+    def test_placeholder_keys_are_reported_not_ready(self):
+        with mock.patch.object(config, "keys_path",
+                               return_value=os.path.join(self.tmp, "none.json")), \
+             mock.patch.object(config, "SUPABASE_URL", "https://YOUR-PROJECT-REF.supabase.co"), \
+             mock.patch.object(config, "SUPABASE_ANON_KEY", "YOUR-SUPABASE-ANON-KEY"), \
+             mock.patch.object(config, "CAFE_KEY", "YOUR-CAFE-KEY"):
+            ready, reason = config.keys_ready()
+        self.assertFalse(ready)
+        self.assertIn("SUPABASE_URL", reason)
+        self.assertIn("CAFE_KEY", reason)
+
+
 class SupabaseTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -664,66 +688,73 @@ class AdbTest(unittest.TestCase):
              mock.patch.object(adb, "run", return_value=(False, "error: closed")):
             self.assertEqual(adb.emulator_size(lambda *_a: None), ("unknown", None))
 
-    def test_escape_text(self):
-        self.assertEqual(adb.escape_text("a b@c.com"), "a%sb@c.com")
-        self.assertEqual(adb.escape_text("p&s$s!"), r"p\&s\$s\!")
+    def test_ensure_connected_uses_the_pinned_adb(self):
+        """بعد التثبيت، كل حاجة بتستخدم نفس adb (مفيش نسختين بيتخانقوا)."""
+        with mock.patch.object(adb, "pinned_path", return_value="/pinned/adb.exe"), \
+             mock.patch.object(adb_boot.os.path, "isfile", return_value=True), \
+             mock.patch.object(adb_boot, "choose_adb") as choose:
+            path, _source = adb_boot.current_binary({})
+        self.assertEqual(path, "/pinned/adb.exe")
+        choose.assert_not_called()
 
-    def _sign_in_mocks(self, change=True, keyboard=True):
-        return [
-            mock.patch.object(adb, "wait_game_screen", return_value=True),
-            mock.patch.object(adb, "screen_state", return_value={"hash": "hash"}),
-            mock.patch.object(adb, "wait_screen_change", return_value="hash" if change else ""),
-            mock.patch.object(adb, "wait_keyboard", return_value=keyboard),
-            mock.patch.object(adb, "time", wraps=adb.time) if False else mock.patch.object(
-                adb.time, "sleep", return_value=None),
-        ]
-
-    def test_sign_in_sequence(self):
-        with mock.patch.object(adb, "wait_game_screen", return_value=True), \
-             mock.patch.object(adb, "screen_state", return_value={"hash": "hash"}), \
-             mock.patch.object(adb, "wait_screen_change", return_value="hash"), \
-             mock.patch.object(adb, "wait_keyboard", return_value=True), \
-             mock.patch.object(adb.time, "sleep", return_value=None):
+    def test_sign_in_presses_the_places_in_order_and_nothing_else(self):
+        """تسلسل ثابت: جوجل → الإيميل → الباسورد، من غير قراءة شاشة ولا زر رجوع."""
+        with mock.patch.object(adb.time, "sleep", return_value=None), \
+             mock.patch.object(adb, "wait_keyboard", return_value=True):
             ok = adb.sign_in("acc@x.com", "pw123", self.messages.append)
         self.assertTrue(ok)
         calls = self.calls()
-        self.assertIn("start-server", calls)
         taps = [c for c in calls if "input tap" in c]
         self.assertEqual(taps[0], "-s emulator-5554 shell input tap 461 1094")   # Sign in with Google
-        self.assertIn("-s emulator-5554 shell input tap 720 706", taps)           # خانة الإيميل
+        self.assertIn("-s emulator-5554 shell input tap 720 696", taps)          # خانة الإيميل
+        self.assertEqual(len(taps), 3)                                           # جوجل + الإيميل + الباسورد
         self.assertIn("-s emulator-5554 shell input text acc@x.com", calls)
         self.assertIn("-s emulator-5554 shell input text pw123", calls)
-        self.assertFalse(any("input swipe" in c for c in calls))                  # مفيش سحبة
-        self.assertEqual(len(taps), 5)                                            # 5 ضغطات
+        self.assertEqual(len([c for c in calls if "keyevent 66" in c]), 2)        # Enter بعد كل خانة
+        self.assertFalse(any("keyevent 4" in c for c in calls))                  # مفيش زر رجوع
+        self.assertFalse(any("uiautomator" in c for c in calls))                 # مفيش قراءة شاشة
+        self.assertFalse(any("screencap" in c for c in calls))                   # مفيش صور
         self.assertTrue(any("monkey -p com.tencent.ig" in c for c in calls))
 
     def test_sign_in_logs_each_step_and_never_the_password(self):
-        with mock.patch.object(adb, "wait_game_screen", return_value=True), \
-             mock.patch.object(adb, "screen_state", return_value={"hash": "hash"}), \
-             mock.patch.object(adb, "wait_screen_change", return_value="hash"), \
-             mock.patch.object(adb, "wait_keyboard", return_value=True), \
-             mock.patch.object(adb.time, "sleep", return_value=None):
+        with mock.patch.object(adb.time, "sleep", return_value=None), \
+             mock.patch.object(adb, "wait_keyboard", return_value=True):
             adb.sign_in("acc@x.com", "pw123", self.messages.append)
         text = " | ".join(self.messages)
-        self.assertIn("خطوة 1: تاب على google_button (461, 1094) - الشاشة اتغيرت (hash)", text)
+        self.assertIn("الإيميل: اتداس وكتب واتسلّم", text)
+        self.assertIn("الباسورد: اتداس وكتب واتسلّم", text)
         self.assertIn("خلصت الخطوات التلاتة", text)
-        self.assertNotIn("خطوة 4", text)                  # التلات خطوات بس
-        self.assertIn("كتبت الإيميل: acc@x.com", text)
         self.assertNotIn("pw123", text)                    # الباسورد مش بيتكتب في السجل
 
-    def test_sign_in_stops_and_saves_a_screenshot_when_a_step_times_out(self):
-        saved = os.path.join(self.tmp, "fail_step_1.png")
-        with mock.patch.object(adb, "wait_game_screen", return_value=True), \
-             mock.patch.object(adb, "screen_state", return_value={"hash": "hash"}), \
-             mock.patch.object(adb, "wait_screen_change", return_value=""), \
-             mock.patch.object(adb, "wait_keyboard", return_value=True), \
-             mock.patch.object(adb, "save_screen", return_value=saved) as save, \
-             mock.patch.object(adb.time, "sleep", return_value=None):
-            self.assertFalse(adb.sign_in("acc@x.com", "pw123", self.messages.append))
-        save.assert_called_once()
-        text = " | ".join(self.messages)
-        self.assertIn("الشاشة ما اتغيرتش بعد 30 ثانية (البصمة والنافذة زي ما هما)", text)
-        self.assertIn("صورة الفشل: %s" % saved, text)
+    def test_type_step_taps_types_and_submits_without_checks(self):
+        taps = {"password_field": (0.5, 0.47), "next_button": (0.64, 0.59)}
+        with mock.patch.object(adb.time, "sleep", return_value=None), \
+             mock.patch.object(adb, "wait_keyboard", return_value=True):
+            point, _note = adb._type_step(taps, "password_field", "pw", "next_button",
+                                          (1280, 720), self.messages.append, "الباسورد")
+        self.assertEqual(point, (640, 338))
+        calls = self.calls()
+        self.assertEqual(len([c for c in calls if "input tap" in c]), 1)   # دوسة الخانة بس
+        self.assertIn("-s emulator-5554 shell input text pw", calls)
+        self.assertTrue(any("keyevent 66" in c for c in calls))
+        self.assertFalse(any("keyevent 4" in c for c in calls))
+
+    def test_the_field_is_tapped_again_when_the_keyboard_never_appears(self):
+        """لو الدوسة ضاعت (مفيش تركيز) بندوس تاني قبل ما نكتب."""
+        taps = {"email_field": (0.5, 0.49), "next_button": (0.64, 0.59)}
+        with mock.patch.object(adb.time, "sleep", return_value=None), \
+             mock.patch.object(adb, "wait_keyboard", side_effect=[False, False, True]):
+            point, _note = adb._type_step(taps, "email_field", "acc@x.com", "next_button",
+                                          (1280, 720), self.messages.append, "الإيميل")
+        self.assertEqual(point, (640, 367))
+        calls = self.calls()
+        self.assertEqual(len([c for c in calls if "input tap" in c]), 3)      # 3 دوسات
+        self.assertIn("-s emulator-5554 shell input text acc@x.com", calls)
+        self.assertIn("مفيش تركيز (محاولة 1)", " | ".join(self.messages))
+
+    def test_escape_text(self):
+        self.assertEqual(adb.escape_text("a b@c.com"), "a%sb@c.com")
+        self.assertEqual(adb.escape_text("p&s$s!"), r"p\&s\$s\!")
 
     def test_screenshot_goes_through_a_file_and_logs_the_size(self):
         path = os.path.join(self.tmp, "shot.png")
@@ -783,7 +814,7 @@ class AdbTest(unittest.TestCase):
 
     def test_wait_screen_change_returns_the_signal_that_fired(self):
         before = {"hash": "same", "focus": "A", "activity": "act"}
-        with mock.patch.object(adb, "screen_state",
+        with mock.patch.object(adb, "screen_state_fast",
                                return_value={"hash": "same", "focus": "B", "activity": "act"}), \
              mock.patch.object(adb.time, "sleep", return_value=None):
             self.assertEqual(adb.wait_screen_change(before, self.messages.append,
@@ -791,16 +822,10 @@ class AdbTest(unittest.TestCase):
 
     def test_wait_screen_change_gives_up_only_when_both_are_unchanged(self):
         before = {"hash": "same", "focus": "A", "activity": "act"}
-        with mock.patch.object(adb, "screen_state", return_value=dict(before)), \
+        with mock.patch.object(adb, "screen_state_fast", return_value=dict(before)), \
              mock.patch.object(adb.time, "sleep", return_value=None):
             self.assertEqual(adb.wait_screen_change(before, self.messages.append,
                                                     timeout=0), "")
-
-    def test_sign_in_does_not_tap_when_the_game_screen_never_appears(self):
-        with mock.patch.object(adb, "wait_game_screen", return_value=False), \
-             mock.patch.object(adb, "tap", return_value=(True, "")) as tap:
-            self.assertFalse(adb.sign_in("acc@x.com", "pw123", self.messages.append))
-        tap.assert_not_called()                 # مفيش دوسة واحدة على شاشة مش جاهزة
 
     def test_emulator_booted(self):
         self.assertTrue(adb.emulator_booted())
