@@ -28,13 +28,13 @@ from core import taps as taps_module
 from core.engine import Engine
 
 APP_TITLE = "Kunai Launcher"
-WINDOW_W, WINDOW_H = 900, 540
-LEFT_W = 400                          # عرض العمود الشمال (الصورة الفنية على اليمين)
+WINDOW_W, WINDOW_H = 1100, 640
+BOX_X, BOX_Y, BOX_W, BOX_H = 330, 96, 440, 476      # الصندوق اللي في نص الشاشة
+TOAST_OK_MS = 3500                   # بابل «الحساب جاهز» بتختفي بعدها
 SPLASH_MS = 3000                      # مدة شاشة التحميل بالظبط
-SPLASH_W, SPLASH_H = 460, 300
+SPLASH_W, SPLASH_H = 640, 360
 GATE_POLL_MS = 2500                   # كل قد إيه بنسأل: اللعبة شغالة وبالمنظور الأساسي؟
 EMU_SIZE_TTL = 5.0                    # كاش مقاس المحاكي (ثواني) عشان مش نسأل adb كل تكة
-CONFIRM_MS = 3000                     # تأكيد «فتح حساب»: الدوسة التانية لازم تكون خلال 3 ثواني
 GATE_LOG_EVERY_S = 60                 # سطر البوابة يتكتب في السجل أول ما يتغير وبعدها كل دقيقة
 ADB_CONNECT_EVERY_S = 20              # لو adb مش شايف المحاكي: نحاول نوصله كل 20 ثانية (في الخلفية)
 BOOT_WAIT_S = 180                     # بعد تشغيل المحاكي: بنستنى adb لحد 3 دقايق
@@ -86,9 +86,9 @@ FIELD = "#0d1119"
 BORDER = "#242c3b"
 TEXT = "#e9edf6"
 MUTED = "#7c869c"
-ACCENT = "#4f8cff"
-ACCENT_HI = "#6ba0ff"
-ACCENT_DIM = "#243c63"
+ACCENT = "#ff7a1a"
+ACCENT_HI = "#ff9442"
+ACCENT_DIM = "#5a3214"
 GHOST = "#1b2130"
 GHOST_HI = "#232b3d"
 OK = "#3ddc97"
@@ -134,11 +134,53 @@ def assets_dir():
         return "assets"
 
 
+IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif")
+
+
+def asset_bases():
+    """الأماكن اللي بندور فيها عن assets بالترتيب: جنب الـ exe الأول."""
+    bases = []
+    for base in (config.app_dir(), config.bundle_dir()):
+        try:
+            if base and base not in bases:
+                bases.append(base)
+        except Exception:
+            continue
+    try:
+        parent = os.path.dirname(config.app_dir())
+        if parent and parent not in bases:
+            bases.append(parent)
+    except Exception:
+        pass
+    return bases
+
+
+def asset_candidates(name):
+    """كل الملفات المحتملة للاسم ده، جنب الـ exe الأول وبعدها المدمج في الـ exe.
+
+    بنجرب نفس الامتداد الأول وبعدها امتدادات الصور التانية، عشان لو الصورة
+    اتحفظت jpg أو الاسم بقى background.png.png تاني مش نفضل على القديمة.
+    """
+    stem, ext = os.path.splitext(name or "")
+    exts = [ext] + [item for item in IMAGE_EXTS if item.lower() != (ext or "").lower()]
+    found = []
+    for base in asset_bases():
+        folder = os.path.join(base, "assets")
+        for item in exts:
+            path = os.path.join(folder, (stem or name) + item)
+            try:
+                if os.path.isfile(path) and path not in found:
+                    found.append(path)
+            except OSError:
+                continue
+    return found
+
+
 def asset(name):
     """مسار الملف لو موجود، وإلا نص فاضي."""
     try:
-        path = os.path.join(assets_dir(), name)
-        return path if os.path.isfile(path) else ""
+        found = asset_candidates(name)
+        return found[0] if found else ""
     except Exception:
         return ""
 
@@ -444,6 +486,130 @@ def field_block(master, caption, var, width=6):
     return block, entry
 
 
+def round_rect(canvas, x, y, w, h, r, **kw):
+    """مستطيل بزوايا مدورة مرسوم على الكانفاس (الصورة بتبان حوالين الزوايا)."""
+    x2, y2 = x + w, y + h
+    points = (x + r, y, x + r, y, x2 - r, y, x2 - r, y, x2, y, x2, y + r, x2, y + r,
+              x2, y2 - r, x2, y2 - r, x2, y2, x2 - r, y2, x2 - r, y2, x + r, y2, x + r, y2,
+              x, y2, x, y2 - r, x, y2 - r, x, y + r, x, y + r, x, y)
+    return canvas.create_polygon(points, smooth=True, **kw)
+
+
+class CanvasButton:
+    """زرار مدور مرسوم على الكانفاس، بنفس أوامر UiButton (config / set_enabled)."""
+
+    STYLES = {
+        "primary": dict(bg=ACCENT, fg="#140a02", hover=ACCENT_HI, off=ACCENT_DIM, line=ACCENT),
+        "secondary": dict(bg=GHOST, fg=TEXT, hover=GHOST_HI, off="#151a25", line="#3a455c"),
+    }
+    _count = 0
+
+    def __init__(self, canvas, text, command, x, y, w, h, kind="secondary", size=12):
+        CanvasButton._count += 1
+        tag = "cbtn%d" % CanvasButton._count
+        self.canvas, self.command = canvas, command
+        self.style = self.STYLES[kind]
+        self.kw = {"text": text, "state": "normal"}
+        self.shape = round_rect(canvas, x, y, w, h, 14, fill=self.style["bg"],
+                                outline=self.style["line"], tags=tag)
+        self.label = canvas.create_text(x + w // 2, y + h // 2, text=text, tags=tag,
+                                        fill=self.style["fg"], font=(UI_FONT, size, "bold"))
+        canvas.tag_bind(tag, "<Enter>", lambda e: self._hover(True))
+        canvas.tag_bind(tag, "<Leave>", lambda e: self._hover(False))
+        canvas.tag_bind(tag, "<ButtonRelease-1>", lambda e: self.invoke())
+
+    def invoke(self):
+        if self.kw["state"] == "normal":
+            self.command()
+
+    def _hover(self, inside):
+        if self.kw["state"] != "normal":
+            return
+        self.canvas.itemconfig(self.shape, fill=self.style["hover" if inside else "bg"])
+        self.canvas.config(cursor="hand2" if inside else "")
+
+    def config(self, text=None, **_kw):
+        if text is not None:
+            self.kw["text"] = text
+            self.canvas.itemconfig(self.label, text=text)
+
+    def set_enabled(self, enabled):
+        self.kw["state"] = "normal" if enabled else "disabled"
+        self.canvas.itemconfig(self.shape, fill=self.style["bg" if enabled else "off"],
+                               outline=self.style["line"] if enabled else BORDER)
+        self.canvas.itemconfig(self.label, fill=self.style["fg"] if enabled else MUTED)
+
+
+class Toast:
+    """بابل فوق في نص الشاشة (فوق GameLoop) من غير ما تسحب الفوكس من اللعبة."""
+
+    COLORS = {"wait": ACCENT, "ok": OK, "error": ERR}
+
+    def __init__(self, root, on_click):
+        self.root, self.on_click = root, on_click
+        self.win = None
+        self.state, self.text = "", ""
+        self._generation = 0
+
+    def show(self, state, text):
+        self.close()
+        self.state, self.text = state, text
+        color = self.COLORS.get(state, ACCENT)
+        width, height = 560, 64 if len(text) < 60 else 92
+        win = self.win = tk.Toplevel(self.root)
+        win.withdraw()
+        win.overrideredirect(True)
+        win.configure(bg=color)
+        inner = tk.Frame(win, bg=PANEL)
+        inner.pack(fill="both", expand=True, padx=2, pady=2)
+        bar = tk.Frame(inner, bg=color, width=6)
+        bar.pack(side="right", fill="y")
+        label = tk.Label(inner, text=text, bg=PANEL, fg=TEXT, wraplength=width - 60,
+                         justify="center", font=(UI_FONT, 11, "bold"))
+        label.pack(fill="both", expand=True, padx=16)
+        for widget in (inner, label):
+            widget.bind("<Button-1>", lambda e: self._clicked())
+        x = max((win.winfo_screenwidth() - width) // 2, 0)
+        win.geometry("%dx%d+%d+%d" % (width, height, x, 16))
+        self._no_focus(win)
+        win.deiconify()
+        win.attributes("-topmost", True)
+        round_corners(win, 14)
+        if state == "ok":
+            generation = self._generation
+            self.root.after(TOAST_OK_MS,
+                            lambda: generation == self._generation and self.close())
+
+    def _no_focus(self, win):
+        if sys.platform != "win32":
+            return
+        try:
+            win.update_idletasks()
+            user32 = ctypes.windll.user32
+            hwnd = user32.GetParent(win.winfo_id()) or win.winfo_id()
+            style = user32.GetWindowLongW(hwnd, -20)
+            # WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+            user32.SetWindowLongW(hwnd, -20, style | 0x08000000 | 0x00000080)
+        except Exception:
+            pass
+
+    def _clicked(self):
+        state = self.state
+        self.close()
+        if state == "error":
+            self.on_click()
+
+    def close(self):
+        self._generation += 1
+        self.state, self.text = "", ""
+        win, self.win = self.win, None
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
+
 class App:
     def __init__(self, root, font_files=None):
         global UI_FONT
@@ -451,20 +617,27 @@ class App:
         self.font_files = list(font_files or [])
         self.font_family, self.font_source = pick_ui_font(root, self.font_files)
         UI_FONT = self.font_family          # لازم قبل بناء أي زرار أو ليبل
+        try:                                 # الخط بمقاس ثابت حتى لو ويندوز مكبّر 125%
+            root.tk.call("tk", "scaling", 96 / 72.0)
+        except Exception:
+            pass
         self.events = queue.Queue()          # من الـ threads للواجهة
         self.engine = Engine(log=self.log_threadsafe,
                              ask=self.ask_threadsafe,
                              on_state=self.state_threadsafe,
                              confirm=self.confirm_threadsafe,
-                             on_status=self.status_threadsafe)
+                             on_status=self.status_threadsafe,
+                             on_progress=self.progress_threadsafe)
         self.debug = "--debug" in sys.argv
         self.account = None
         self.busy = False
         self.settings_win = None
         self.accounts_win = None
         self._emu_cache = None
-        self._confirm_deadline = 0.0
-        self._confirm_job = None
+        self.picker = None
+        self.picker_rows = None
+        self._last_error = ""
+        self.toast = Toast(root, self.open_error_details)
         self._gate_line = None
         self._gate_logged_at = 0.0
         self._adb_connect_at = 0.0
@@ -515,6 +688,7 @@ class App:
         self.log_natural_size()
         self.log_adb_state()
         self.log_paths()
+        self.log_assets()
         self.log_network_state()
         self.log_taps_path()
 
@@ -551,7 +725,7 @@ class App:
         try:
             taps_module.load_taps(lambda *_a, **_k: None)
             self.log("أرقام الدوسات: %s" % taps_module.taps_path())
-            self.log("زرار فتح حساب: دوسة تانية على الزرار في 3 ثواني تأكيد قبل ما يبدأ")
+            self.log("زرار فتح حساب: بيفتح قائمة الحسابات")
         except Exception:
             pass
 
@@ -637,6 +811,23 @@ class App:
         else:
             self.log("المقاس الطبيعي مش معروف - مقدرتش أقرا دقة الشاشة", "err")
 
+    def log_assets(self):
+        """سطر واحد: الخلفية وشاشة التحميل جايين من أنهي ملف بالظبط (أو ليه ما اتحملوش)."""
+        path = getattr(self, "_bg_path", "")
+        error = getattr(self, "_bg_error", "")
+        others = getattr(self, "_bg_others", [])
+        if error:
+            self.log("الخلفية ما اتقريتش (%s) - استخدمت التدرج" % error, "err")
+        elif path:
+            line = "الخلفية: %s" % path
+            if others:
+                line += " (وموجود كمان: %s)" % ", ".join(others)
+            self.log(line)
+        else:
+            self.log("الخلفية: مفيش assets\\background.png - استخدمت التدرج")
+        splash = asset("splash.gif")
+        self.log("شاشة التحميل: %s" % (splash or "مفيش - بتفتح على طول"))
+
     def log_font_choice(self):
         """سطر واحد: الخط المستخدم وجاي من فين."""
         folder = fonts_dir()
@@ -714,6 +905,33 @@ class App:
 
         win.after(SPLASH_MS, self.finish_splash)
         round_corners(win, 14)
+        self._fade(win, 0.0, 0.08)                     # دخلة ناعمة
+        win.after(SPLASH_MS - 360, lambda: self._fade(win, 1.0, -0.09))   # وخروج ناعم
+        if frames:
+            line = canvas.create_rectangle(0, height - 3, 0, height, fill=ACCENT, outline="")
+            self._splash_line(win, canvas, line, width, height, time.time())
+
+    def _fade(self, win, alpha, step):
+        try:
+            if not win.winfo_exists():
+                return
+            alpha = min(1.0, max(0.0, alpha + step))
+            win.attributes("-alpha", alpha)
+            if 0.0 < alpha < 1.0:
+                win.after(30, self._fade, win, alpha, step)
+        except Exception:
+            pass
+
+    def _splash_line(self, win, canvas, line, width, height, started):
+        try:
+            if self.splash is not win:
+                return
+            ratio = min(1.0, (time.time() - started) * 1000.0 / SPLASH_MS)
+            canvas.coords(line, 0, height - 3, int(width * ratio), height)
+            if ratio < 1.0:
+                win.after(40, self._splash_line, win, canvas, line, width, height, started)
+        except Exception:
+            pass
 
     def _load_gif(self, path):
         """كل فريمات الـ GIF. لو مفيش ملف، بيرجع ليستة فاضية."""
@@ -801,12 +1019,22 @@ class App:
         1200x720 ← 900x540 = zoom(3).subsample(4) مثلاً.
         """
         photo = None
-        path = asset("background.png")
+        found = []
+        try:
+            found = asset_candidates("background.png")
+        except Exception:
+            found = []
+        path = found[0] if found else ""
+        self._bg_path = path
+        self._bg_others = found[1:]
+        self._bg_error = ""
         if path:
             try:
                 photo = tk.PhotoImage(file=path)
-            except Exception:
+            except Exception as exc:
                 photo = None
+                self._bg_error = "%s: %s" % (path, exc)
+                config.write_error("ui/background", exc)
         if photo is not None:
             self._bg_layers = [photo]          # لازم نمسك الأصل وإلا بيتشال من الذاكرة
             pair = fit_scale(photo.width(), photo.height(), WINDOW_W, WINDOW_H)
@@ -881,52 +1109,51 @@ class App:
             pass
 
     def build_left(self):
-        # ---------------- العرض والطول والفريمات + تنفيذ
-        card = Card(self.canvas, "PERSPECTIVE")
-        card.place(x=20, y=56, width=LEFT_W, height=176)
+        """الصندوق اللي في النص: الحجم، وتحته «العب» و«فتح حساب»."""
+        canvas = self.canvas
+        round_rect(canvas, BOX_X, BOX_Y, BOX_W, BOX_H, 24, fill=PANEL, outline=BORDER)
+        x, inner_w, middle = BOX_X + 24, BOX_W - 48, BOX_X + BOX_W // 2
+        canvas.create_text(middle, BOX_Y + 28, text="حجم الشاشة", fill=TEXT,
+                           font=(UI_FONT, 13, "bold"))
 
+        # ---------------- العرض والطول والفريمات + تنفيذ
         self.w_var = tk.StringVar(value=str(self.engine.settings.get("width", 1280)))
         self.h_var = tk.StringVar(value=str(self.engine.settings.get("height", 720)))
         self.fps_var = tk.StringVar(value=str(self.engine.settings.get("fps", 60)))
+        cell = (inner_w - 24) // 3
+        for index, (caption, var) in enumerate((("العرض", self.w_var),
+                                                ("الطول", self.h_var),
+                                                ("الفريمات", self.fps_var))):
+            left = x + index * (cell + 12)
+            canvas.create_text(left + cell // 2, BOX_Y + 62, text=caption, fill=MUTED,
+                               font=(UI_FONT, 9, "bold"))
+            round_rect(canvas, left, BOX_Y + 78, cell, 52, 12, fill=FIELD, outline=BORDER)
+            entry = dark_entry(canvas, var, width=4, size=17)
+            entry.config(highlightthickness=0)
+            entry.place(x=left + 8, y=BOX_Y + 84, width=cell - 16, height=40)
 
-        row = tk.Frame(card.body, bg=PANEL)
-        row.pack(fill="x")
-        for index, (caption, var) in enumerate((("WIDTH", self.w_var),
-                                                ("HEIGHT", self.h_var),
-                                                ("FPS", self.fps_var))):
-            block, _entry = field_block(row, caption, var, width=4)
-            block.grid(row=0, column=index, sticky="ew", padx=(0 if index == 0 else 10, 0))
-            row.grid_columnconfigure(index, weight=1)
-
-        self.apply_btn = UiButton(card.body, "تنفيذ", self.on_apply, kind="primary", size=11)
-        self.apply_btn.pack(fill="x", pady=(14, 0), ipady=4)
-
+        self.apply_btn = CanvasButton(canvas, "تنفيذ", self.on_apply, x, BOX_Y + 142,
+                                      inner_w, 40, size=11)
         # ---------------- العب
-        self.launch_btn = UiButton(self.canvas, "العب", self.on_launch_game, kind="secondary",
-                                   size=11)
-        self.launch_btn.place(x=20, y=240, width=LEFT_W, height=46)
-
+        self.launch_btn = CanvasButton(canvas, "العب", self.on_launch_game, x, BOX_Y + 206,
+                                       inner_w, 66, kind="primary", size=18)
         # ---------------- فتح حساب (مقفول لحد ما اللعبة تشتغل بالمنظور الأساسي)
-        self.open_btn = UiButton(self.canvas, "فتح حساب", self.on_open_account,
-                                 kind="secondary", size=11)
-        self.open_btn.place(x=20, y=294, width=LEFT_W, height=46)
-        self.open_btn.set_enabled(False)          # مقفول لحد ما اللعبة تشتغل بالمنظور الأساسي
+        self.open_btn = CanvasButton(canvas, "فتح حساب", self.on_open_account, x,
+                                     BOX_Y + 284, inner_w, 52, size=13)
+        self.open_btn.set_enabled(False)
 
-        self.account_label = tk.Label(self.canvas, text="مفيش حساب مفتوح", bg=BG, fg=MUTED,
-                                      font=(UI_FONT, 9), anchor="w")
-        self.account_label.place(x=20, y=344, width=270, height=28)
-        self.close_btn = UiButton(self.canvas, "قفل الحساب", self.on_close_account,
-                                  kind="ghost", size=9)
-        self.close_btn.place(x=296, y=342, width=124, height=32)
+        self.account_label = tk.Label(canvas, text="مفيش حساب مفتوح", bg=PANEL, fg=MUTED,
+                                      font=(UI_FONT, 9), anchor="e")
+        self.account_label.place(x=x + 136, y=BOX_Y + 350, width=inner_w - 136, height=34)
+        self.close_btn = CanvasButton(canvas, "إغلاق الحساب", self.on_close_account, x,
+                                      BOX_Y + 350, 124, 34, size=9)
         self.close_btn.set_enabled(False)
 
-        self.gate_label = tk.Label(self.canvas, text="", bg=BG, fg=MUTED, font=(UI_FONT, 8),
-                                   anchor="w")
-        self.gate_label.place(x=20, y=376, width=LEFT_W, height=18)
-
-        self.status_label = tk.Label(self.canvas, text="", bg=BG, fg=TEXT, font=(UI_FONT, 9),
-                                     anchor="nw", justify="right", wraplength=LEFT_W - 8)
-        self.status_label.place(x=20, y=398, width=LEFT_W, height=56)
+        self.gate_label = tk.Label(canvas, text="", bg=PANEL, fg=MUTED, font=(UI_FONT, 8))
+        self.gate_label.place(x=x, y=BOX_Y + 394, width=inner_w, height=20)
+        self.status_label = tk.Label(canvas, text="", bg=PANEL, fg=TEXT, font=(UI_FONT, 9),
+                                     justify="center", wraplength=inner_w - 8)
+        self.status_label.place(x=x, y=BOX_Y + 416, width=inner_w, height=50)
 
         self.refresh_account_gate()
 
@@ -968,7 +1195,7 @@ class App:
             self.log_card.place_forget()
             self.log_visible = False
             return
-        self.log_card.place(x=430, y=56, width=450, height=430)
+        self.log_card.place(x=WINDOW_W - 472, y=56, width=450, height=WINDOW_H - 110)
         self.log_visible = True
         try:
             self.log_card.lift()
@@ -1005,8 +1232,6 @@ class App:
 
     def apply_gate(self, enabled, hint):
         """تطبيق نتيجة البوابة على الزرار (في الواجهة بس) + سطر السبب في السجل."""
-        if not enabled and self._confirm_deadline:
-            self._disarm_confirm()            # البوابة قفلت والتأكيد لسه مفتوح
         self._gate_state = enabled
         blocked = bool(self.busy or self.adb_preparing)
         self.open_btn.set_enabled(enabled and not blocked)
@@ -1508,11 +1733,7 @@ class App:
             self._start_boot_watch()          # «تنفيذ» بيعيد تشغيل المحاكي برضه
 
     def on_open_account(self):
-        """«فتح حساب»: أول دوسة بتسلّح الزرار، والتانية (خلال 3 ثواني) بتشغّل.
-
-        التأكيد في الزرار نفسه: مفيش نافذة، مفيش grab، مفيش مودال - مجرد نص بيتغير
-        ومؤقت after على نفس النافذة. أي استثناء بيتكتب في errors.txt والبرنامج بيكمل.
-        """
+        """«فتح حساب»: بيفتح قائمة الحسابات، والحجز بيحصل لما يدوس «افتح»."""
         try:
             if not self.adb_ready():
                 self.log(ADB_MISSING_LOG, "err")
@@ -1521,13 +1742,9 @@ class App:
                 except Exception:
                     pass
                 return
-            if self.adb_preparing:
+            if self.adb_preparing or self.account:
                 return
-            if time.time() < self._confirm_deadline:
-                self._disarm_confirm()        # الدوسة التانية: نمشي
-                self.start_open_account()
-                return
-            self._arm_confirm()               # أول دوسة: بنسلّح ونستنى
+            self.show_picker()
         except Exception as exc:
             config.write_error("ui/open-account", exc)
             try:
@@ -1535,14 +1752,138 @@ class App:
             except Exception:
                 pass
 
-    def start_open_account(self):
-        """بعد ما قال «نعم»: يقلب على اللعبة ويجهّز adb وينادي المحرك."""
+    # ---------------------------------------------------------------- اختيار الحساب
+    def show_picker(self):
+        self.close_picker()
+        box = self.picker = tk.Frame(self.canvas, bg=PANEL, highlightbackground=ACCENT,
+                                     highlightthickness=2, bd=0)
+        box.place(x=BOX_X - 20, y=BOX_Y - 16, width=BOX_W + 40, height=BOX_H + 32)
+        head = tk.Frame(box, bg=PANEL)
+        head.pack(fill="x", padx=18, pady=(14, 8))
+        UiButton(head, "إغلاق", self.close_picker, kind="ghost", size=9).pack(side="left")
+        UiButton(head, "تحديث", self.load_picker, kind="ghost", size=9
+                 ).pack(side="left", padx=6)
+        tk.Label(head, text="اختار حساب", bg=PANEL, fg=TEXT,
+                 font=(UI_FONT, 14, "bold")).pack(side="right")
+
+        area = tk.Frame(box, bg=PANEL)
+        area.pack(fill="both", expand=True, padx=12, pady=(0, 14))
+        view = tk.Canvas(area, bg=PANEL, highlightthickness=0, bd=0)
+        scroll = tk.Scrollbar(area, command=view.yview, width=10, bd=0, relief="flat",
+                              bg=PANEL_2, troughcolor=PANEL)
+        view.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        view.pack(side="left", fill="both", expand=True)
+        rows = tk.Frame(view, bg=PANEL)
+        window = view.create_window(0, 0, window=rows, anchor="nw")
+        rows.bind("<Configure>", lambda e: view.configure(scrollregion=view.bbox("all")))
+        view.bind("<Configure>", lambda e: view.itemconfig(window, width=e.width))
+
+        def wheel(event):
+            if rows.winfo_reqheight() > view.winfo_height():
+                view.yview_scroll(-1 if event.delta > 0 else 1, "units")
+
+        box.bind("<Enter>", lambda e: view.bind_all("<MouseWheel>", wheel))
+        box.bind("<Leave>", lambda e: view.unbind_all("<MouseWheel>"))
+        self.picker_rows = rows
+        self.load_picker()
+
+    def close_picker(self):
+        box, self.picker = self.picker, None
+        if box is not None:
+            try:
+                self.root.unbind_all("<MouseWheel>")
+            except Exception:
+                pass
+            box.destroy()
+
+    def _picker_message(self, text, color=MUTED):
+        for child in list(self.picker_rows.winfo_children()):
+            child.destroy()
+        tk.Label(self.picker_rows, text=text, bg=PANEL, fg=color, font=(UI_FONT, 10),
+                 wraplength=BOX_W - 40, justify="center").pack(fill="x", pady=40)
+
+    def load_picker(self):
+        box = self.picker
+        if box is None:
+            return
+        self._picker_message("بجيب الحسابات ...")
+
+        def work():
+            try:
+                rows, error = self.engine.client().list_accounts(), ""
+            except Exception as exc:
+                config.write_error("ui/picker", exc)
+                rows, error = [], str(exc)
+            self.events.put(("call", lambda: self.fill_picker(box, rows, error)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def fill_picker(self, box, rows, error=""):
+        """صف لكل حساب: اليوزر، وجنبه «افتح» أو اسم الجهاز اللي فاتحه."""
+        if box is not self.picker:
+            return                                # القائمة اتقفلت أو اتفتحت من جديد
+        if error:
+            self._picker_message(error, ERR)
+            return
+        if not rows:
+            self._picker_message("مفيش حسابات متسجلة - ضيفها من الإعدادات")
+            return
+        for child in list(self.picker_rows.winfo_children()):
+            child.destroy()
+        mine = config.station_name()
+        for row in rows:
+            line = tk.Frame(self.picker_rows, bg=GHOST)
+            line.pack(fill="x", pady=3, padx=(0, 6))
+            station = row.get("station") or ""
+            busy = row.get("status") == "in_use" and station != mine
+            if busy:
+                tk.Label(line, text=station or "مفتوح", bg=FIELD, fg=MUTED, width=10,
+                         font=(UI_FONT, 10, "bold")).pack(side="left", padx=8, pady=8, ipady=4)
+            else:
+                UiButton(line, "افتح", lambda i=row.get("id"): self.pick_account(i),
+                         kind="primary", size=9).pack(side="left", padx=8, pady=8)
+            tk.Label(line, text=row.get("email", ""), bg=GHOST, fg=MUTED if busy else TEXT,
+                     font=(UI_FONT, 11, "bold"), anchor="e").pack(
+                         side="right", fill="x", expand=True, padx=14)
+
+    def pick_account(self, account_id):
+        if self.adb_preparing or self.account or self.busy:
+            return
+        enabled, hint = self.account_gate()
+        self.close_picker()
+        if not enabled:                           # الحالة اتغيرت والقائمة مفتوحة
+            self.apply_gate(enabled, hint)
+            return
+        self.start_open_account(account_id)
+
+    # ---------------------------------------------------------------- البابل
+    def show_progress(self, state, text):
+        """state: wait / ok / error. في الخطأ بنزود آخر سطر خطأ من السجل."""
+        if state == "wait":
+            self._last_error = ""
+        elif state == "error" and self._last_error and self._last_error not in text:
+            text = "%s\n%s" % (text, self._last_error[:160])
+        try:
+            self.toast.show(state, text)
+        except Exception as exc:
+            config.write_error("ui/toast", exc)
+
+    def open_error_details(self):
+        self.show_above_game()
+        if not self.log_visible:
+            self.toggle_log()
+
+    def start_open_account(self, account_id=None):
+        """بعد ما اختار الحساب: يقلب على اللعبة ويجهّز adb وينادي المحرك."""
         try:
             self.log("ماشي، ببدأ تسجيل الدخول")
             self.adb_preparing = True
             self.refresh_account_gate()
             self.bring_game_forward()
-            threading.Thread(target=self._prepare_adb_then_open, daemon=True).start()
+            self.show_progress("wait", "استنى الحساب بيتفتح ...")
+            threading.Thread(target=self._prepare_adb_then_open, args=(account_id,),
+                             daemon=True).start()
         except Exception as exc:
             self.adb_preparing = False
             config.write_error("ui/open-account-start", exc)
@@ -1551,7 +1892,7 @@ class App:
             except Exception:
                 pass
 
-    def _prepare_adb_then_open(self):
+    def _prepare_adb_then_open(self, account_id=None):
         """بيجهّز adb (GameLoop الأول + سيرفر نضيف + بورتات) وبعدين ينادي المحرك."""
         ok = False
         try:
@@ -1569,8 +1910,10 @@ class App:
             self.events.put(("gate", enabled, hint))
         if not ok:
             self.status_threadsafe("adb مش شايف المحاكي - التفاصيل في السجل")
+            self.events.put(("progress", "error",
+                             "الحساب ما اتفتحش: adb مش شايف المحاكي - دوس هنا للتفاصيل"))
             return
-        self.engine.open_account()
+        self.engine.open_account(account_id)
 
     def on_close_account(self):
         self.engine.close_account()
@@ -1599,6 +1942,8 @@ class App:
         prefix = {"ok": "[تمام] ", "err": "[خطأ] "}.get(kind, "")
         if self.debug:
             print(prefix + text, flush=True)
+        if kind == "err":
+            self._last_error = text
         self.log_box.config(state="normal")
         self.log_box.insert("end", prefix + text + "\n",
                             kind if kind in ("ok", "err") else "info")
@@ -1611,6 +1956,9 @@ class App:
     def state_threadsafe(self, account, busy):
         self.events.put(("state", account, busy))
 
+    def progress_threadsafe(self, state, text):
+        self.events.put(("progress", state, text))
+
     def status_threadsafe(self, text):
         """سطر نتيجة قصير جنب النتيجة (من thread)."""
         self.events.put(("status", text))
@@ -1622,45 +1970,6 @@ class App:
         self.events.put(("confirm", seconds, done, answer))
         done.wait(seconds + 10)
         return answer["value"]
-
-    def _arm_confirm(self):
-        """أول دوسة: الزرار نفسه بيبقى التأكيد - مفيش نافذة ولا grab ولا مودال."""
-        self._confirm_deadline = time.time() + (CONFIRM_MS / 1000.0)
-        try:
-            self.open_btn.config(text="متأكد؟ اضغط تاني")
-        except Exception:
-            pass
-        self.log("مستني تأكيد تاني على الزرار ...")
-        try:
-            self._confirm_job = self.root.after(CONFIRM_MS, self._confirm_expired)
-        except Exception:
-            self._confirm_job = None
-
-    def _disarm_confirm(self):
-        """نلغي التأكيد ونرجّع نص الزرار زي ما كان."""
-        self._confirm_deadline = 0.0
-        job, self._confirm_job = self._confirm_job, None
-        if job is not None:
-            try:
-                self.root.after_cancel(job)
-            except Exception:
-                pass
-        try:
-            self.open_btn.config(text="فتح حساب")
-        except Exception:
-            pass
-
-    def _confirm_expired(self):
-        """الـ 3 ثواني خلصوا: نلغي ومفيش حاجة بتحصل."""
-        self._confirm_job = None
-        if time.time() < self._confirm_deadline:
-            return                            # اتأكد قبل كده، المؤقت القديم بس
-        self._confirm_deadline = 0.0
-        try:
-            self.open_btn.config(text="فتح حساب")
-        except Exception:
-            pass
-        self.log("اتلغى - مفيش تأكيد")
 
     # ================================================================ حارس الواجهة
     def start_watchdog(self):
@@ -1761,6 +2070,9 @@ class App:
             except queue.Empty:
                 break
             kind = event[0]
+            if kind == "progress":
+                self.show_progress(event[1], event[2])
+                continue
             if kind == "log":
                 self.log(event[1], event[2])
             elif kind == "state":

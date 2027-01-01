@@ -28,9 +28,11 @@ class UserError(Exception):
 
 
 class Engine:
-    def __init__(self, log=print, ask=None, on_state=None, confirm=None, on_status=None):
+    def __init__(self, log=print, ask=None, on_state=None, confirm=None, on_status=None,
+                 on_progress=None):
         self.log = log
         self.on_status = on_status or (lambda text: None)
+        self.on_progress = on_progress or (lambda state, text: None)
         self.ask = ask or (lambda title, body: True)
         self.on_state = on_state or (lambda account, busy: None)
         self.confirm = confirm or (lambda seconds: True)
@@ -333,26 +335,38 @@ class Engine:
         threading.Thread(target=loop, daemon=True).start()
 
     # ============================================================ فتح الحساب
-    def open_account(self):
+    def open_account(self, account_id=None):
         """زرار «افتح ايميل ببجي»: بيحجز حساب ويسجل الدخول بيه."""
         if self.account:
             self.log("في حساب مفتوح بالفعل: %s" % self.account.get("email", ""), "err")
             return False
-        return self._run_bg(self._open_account_job)
+        return self._run_bg(lambda: self._open_account_reported(account_id))
 
-    def _open_account_job(self):
+    def _open_account_reported(self, account_id):
+        """نفس خطوات الفتح، وأي خطأ بيوصل للبابل اللي فوق."""
+        try:
+            self._open_account_job(account_id)
+        except Exception as e:
+            self.on_progress("error", "الحساب ما اتفتحش: %s" % e)
+            raise
+
+    def _open_account_job(self, account_id=None):
         sb = self.client()
         self.log("بتأكد إن المحاكي جاهز ...")
         self._ensure_emulator()
 
         self.log("بحجز حساب من المخزن ...")
         try:
-            account = sb.claim(config.station_name())
+            if account_id is None:
+                account = sb.claim(config.station_name())
+            else:
+                account = sb.claim_id(account_id, config.station_name())
         except SupabaseError as e:
             config.write_error("supabase-claim", e)
             raise UserError("مقدرتش أحجز حساب: %s" % e)
         if not account:
-            raise UserError("لقد نفذت الحسابات")
+            raise UserError("لقد نفذت الحسابات" if account_id is None
+                            else "الحساب ده اتفتح على جهاز تاني أو مش متاح - اختار غيره")
 
         self.account = account
         self.on_state(self.account, self.busy)
@@ -368,9 +382,11 @@ class Engine:
             self.log("مشكلة في تسجيل الدخول: %s" % e, "err")
         if signed_in:
             self.log("الحساب جاهز: %s" % account.get("email", ""), "ok")
+            self.on_progress("ok", "الحساب جاهز ✔  %s" % account.get("email", ""))
         else:
             # سطر الفشل بس - مفيش «الحساب جاهز» لما الخطوات ما كملتش
-            self.log("تسجيل الدخول ما كملش: %s - الحساب محجوز، دوس «فتح حساب» تاني"
+            self.on_progress("error", "تسجيل الدخول ما كملش - دوس هنا للتفاصيل")
+            self.log("تسجيل الدخول ما كملش: %s - الحساب محجوز، اقفله وافتحه تاني"
                      % account.get("email", ""), "err")
 
     def _ensure_emulator(self):

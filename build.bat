@@ -32,7 +32,7 @@ rem --uac-admin: the exe always asks for administrator, which NVAPI custom resol
 rem Explicit hidden imports: a lazy import inside a function or a thread is invisible
 rem to PyInstaller's analysis, and the built exe then fails at runtime with
 rem FileNotFoundError on base_library.zip the first time it makes an HTTPS request.
-%PY% -m PyInstaller --noconsole --onefile --clean --uac-admin --name KunaiLauncher %ICON% --hidden-import ssl --hidden-import _ssl --hidden-import http.client --hidden-import email --hidden-import email.utils --hidden-import email.parser --hidden-import urllib.request --hidden-import urllib.error --hidden-import socket --collect-submodules email kunai_launcher.py
+%PY% -m PyInstaller --noconsole --onefile --clean --uac-admin --name KunaiLauncher %ICON% --add-data "assets;assets" --hidden-import ssl --hidden-import _ssl --hidden-import http.client --hidden-import email --hidden-import email.utils --hidden-import email.parser --hidden-import urllib.request --hidden-import urllib.error --hidden-import socket --collect-submodules email kunai_launcher.py
 if errorlevel 1 goto failed
 
 rem The launcher looks for assets next to the exe, so put them in dist too.

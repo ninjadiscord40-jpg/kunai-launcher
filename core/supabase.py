@@ -64,7 +64,7 @@ class Supabase:
                 raise SupabaseError("SUPABASE_ANON_KEY مش مقبول من القاعدة — راجع المفتاح")
             if "pgrst202" in body.lower() or "could not find the function" in low:
                 raise SupabaseError(
-                    "الدالة %s مش موجودة في القاعدة - شغّل supabase_extra.sql مرة واحدة" % fn)
+                    "الدالة %s مش موجودة في القاعدة - شغّل accounts_sql.sql مرة واحدة" % fn)
             raise SupabaseError("القاعدة رفضت %s: %s" % (fn, msg))
         except (urllib.error.URLError, socket.timeout, OSError) as e:
             raise SupabaseError("مفيش اتصال بالقاعدة في %s (%s)"
@@ -75,6 +75,14 @@ class Supabase:
     def claim(self, station):
         """بيحجز حساب فاضي. بيرجع dict الحساب، أو None لو المخزن فاضي."""
         rows = self._rpc("claim_account", {"p_station": station, "p_key": self.cafe}) or []
+        if isinstance(rows, dict):
+            rows = [rows]
+        return rows[0] if rows else None
+
+    def claim_id(self, account_id, station):
+        """بيحجز حساب معيّن. None لو حد تاني سبق أو الحساب موقوف."""
+        rows = self._rpc("claim_account_by_id", {"p_id": account_id, "p_station": station,
+                                                 "p_key": self.cafe}) or []
         if isinstance(rows, dict):
             rows = [rows]
         return rows[0] if rows else None

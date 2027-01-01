@@ -198,6 +198,24 @@ class _Widget:
         return tuple()
 
     # Canvas
+    def create_polygon(self, *a, **k):
+        return 6
+
+    def tag_bind(self, *a, **k):
+        pass
+
+    def unbind_all(self, *a, **k):
+        pass
+
+    def bind_all(self, *a, **k):
+        pass
+
+    def winfo_children(self):
+        return list(self.children)
+
+    def create_window(self, *a, **k):
+        return 7
+
     def create_image(self, *a, **k):
         return 1
 
@@ -347,9 +365,35 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(self.app.apply_btn.kw["text"], "تنفيذ")
         self.assertEqual(self.app.account_label.kw["text"], "مفيش حساب مفتوح")
 
-    def test_window_is_borderless_900x540(self):
+    def test_assets_next_to_the_exe_win_over_the_ones_inside_the_exe(self):
+        """الخلفية بتتقري من فولدر assets اللي جنب الـ exe الأول، وبعدها المدمج."""
+        tmp = tempfile.mkdtemp()
+        beside = os.path.join(tmp, "app")
+        inside = os.path.join(tmp, "bundle")
+        for base, name in ((beside, "new.png"), (inside, "old.png")):
+            os.makedirs(os.path.join(base, "assets"))
+            with open(os.path.join(base, "assets", "background.png"), "wb") as handle:
+                handle.write(name.encode())
+        with mock.patch.object(self.ui.config, "app_dir", return_value=beside), \
+             mock.patch.object(self.ui.config, "bundle_dir", return_value=inside):
+            found = self.ui.asset_candidates("background.png")
+            self.assertEqual(found[0], os.path.join(beside, "assets", "background.png"))
+            self.assertIn(os.path.join(inside, "assets", "background.png"), found)
+            self.assertEqual(self.ui.asset("background.png"), found[0])
+
+    def test_a_jpeg_background_is_found_under_its_real_extension(self):
+        """لو الصورة اتحفظت background.jpg بدل png، بنلاقيها برضه."""
+        tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(tmp, "assets"))
+        path = os.path.join(tmp, "assets", "background.jpg")
+        open(path, "wb").close()
+        with mock.patch.object(self.ui.config, "app_dir", return_value=tmp), \
+             mock.patch.object(self.ui.config, "bundle_dir", return_value=tmp):
+            self.assertEqual(self.ui.asset("background.png"), path)
+
+    def test_window_is_borderless_1100x640(self):
         self.assertTrue(self.root.kw.get("overrideredirect"))
-        self.assertTrue(self.root.kw["geometry"].startswith("900x540"))
+        self.assertTrue(self.root.kw["geometry"].startswith("1100x640"))
         self.assertEqual(self.app.restore_btn.kw["text"], "إرجاع المنظور")
 
     def test_splash_runs_three_seconds_and_closes(self):
@@ -713,7 +757,7 @@ class UiSmokeTest(unittest.TestCase):
         # «فتح حساب» بيمر بتجهيز adb الأول
         with mock.patch.object(self.app.engine, "open_account") as open_acc:
             self._open_account_and_wait(wait_for=open_acc)
-        open_acc.assert_called_once_with()
+        open_acc.assert_called_once_with(7)
 
     def _build_ask_dialog(self):
         """بينفذ الحاجة المتجدولة اللي بتبني نافذة التأكيد (after 0)."""
@@ -721,16 +765,10 @@ class UiSmokeTest(unittest.TestCase):
             self.root.afters.pop()()            # آخر حاجة اتجدولت = بناء النافذة
         return self.app.ask_win
 
-    def _open_account_and_wait(self, prepare_ok=True, confirm=True, wait_for=None):
-        """بيدوس الزرار (مرتين لو confirm)، وبعدها يستنى الـ thread اللي بيجهز adb.
-
-        wait_for: mock (زي engine.open_account) بنستنى لحد ما يتنادى كمان،
-        لأن adb_preparing بيرجع False قبل النداء عليه بكام ميكروثانية.
-        """
+    def _open_account_and_wait(self, prepare_ok=True, wait_for=None):
+        """بيختار حساب من القائمة، وبعدها يستنى الـ thread اللي بيجهز adb."""
         with mock.patch.object(self.ui.adb_boot, "prepare", return_value=prepare_ok):
-            self.app.on_open_account()
-            if confirm:
-                self.app.on_open_account()       # الدوسة التانية = تأكيد
+            self.app.start_open_account(7)
             for _ in range(600):
                 done = not self.app.adb_preparing
                 if done and (wait_for is None or wait_for.called):
@@ -745,7 +783,7 @@ class UiSmokeTest(unittest.TestCase):
              mock.patch.object(self.app.engine, "launch_game") as launch:
             self._open_account_and_wait(wait_for=open_acc)
         bring.assert_called_once_with()          # يقلب على اللعبة الأول
-        open_acc.assert_called_once_with()       # وبعدها نفس خطوات المحرك
+        open_acc.assert_called_once_with(7)       # وبعدها نفس خطوات المحرك
         launch.assert_not_called()               # مفيش تشغيل ولا إعادة تشغيل
         self.assertFalse(self.app.adb_preparing)
 
@@ -755,72 +793,37 @@ class UiSmokeTest(unittest.TestCase):
         open_acc.assert_not_called()
         self.assertIn("adb مش شايف المحاكي", self.app.status_label.kw["text"])
 
-    def test_first_press_only_arms_the_button(self):
-        with mock.patch.object(self.ui.adb_boot, "prepare") as prepare, \
-             mock.patch.object(self.app, "bring_game_forward") as bring:
-            self.app.on_open_account()
-        self.assertEqual(self.app.open_btn.kw["text"], "متأكد؟ اضغط تاني")
-        self.assertIn("مستني تأكيد تاني على الزرار ...",
-                      "".join(str(i) for i in self.app.log_box.items))
-        prepare.assert_not_called()
-        bring.assert_not_called()
-        self.assertFalse(self.app.adb_preparing)
+    def _texts(self):
+        return [c.kw.get("text") for c in _walk(self.app.picker)]
 
-    def test_first_press_opens_no_window_at_all(self):
-        before = len(list(_walk(self.root)))
-        self.app.on_open_account()
-        self.assertEqual(len(list(_walk(self.root))), before)   # مفيش Toplevel خالص
-        self.assertGreater(self.app._confirm_deadline, time.time())   # مؤقت على الرئيسية
-
-    def test_second_press_runs_the_flow(self):
-        with mock.patch.object(self.ui.adb_boot, "prepare", return_value=True), \
-             mock.patch.object(self.app, "bring_game_forward") as bring, \
+    def test_open_button_shows_the_list_and_claims_nothing(self):
+        with mock.patch.object(self.app, "load_picker"), \
              mock.patch.object(self.app.engine, "open_account") as open_acc:
-            self._open_account_and_wait(wait_for=open_acc)
-        bring.assert_called_once_with()
-        open_acc.assert_called_once_with()
-        text = "".join(str(i) for i in self.app.log_box.items)
-        self.assertIn("ماشي، ببدأ تسجيل الدخول", text)
-        self.assertEqual(self.app.open_btn.kw["text"], "فتح حساب")
+            self.app.on_open_account()
+        self.assertIsNotNone(self.app.picker)
+        open_acc.assert_not_called()
 
-    def test_confirm_expires_and_nothing_happens(self):
-        with mock.patch.object(self.ui.adb_boot, "prepare") as prepare, \
-             mock.patch.object(self.app, "bring_game_forward") as bring:
-            self.app.on_open_account()                 # أول دوسة
-            self.app._confirm_deadline = time.time() - 1   # عدّت الـ3 ثواني
-            self.app._confirm_expired()
-        prepare.assert_not_called()
-        bring.assert_not_called()
-        self.assertEqual(self.app.open_btn.kw["text"], "فتح حساب")
-        self.assertIn("اتلغى - مفيش تأكيد",
-                      "".join(str(i) for i in self.app.log_box.items))
-
-    def test_a_late_old_timer_does_not_cancel_a_new_confirm(self):
-        with mock.patch.object(self.ui.adb_boot, "prepare") as prepare:
-            self.app.on_open_account()                 # تسليح أول
-            self.app._confirm_deadline = time.time() - 1
-            self.app._confirm_expired()                # خلص الأول
-            self.app.on_open_account()                 # تسليح تاني
-            self.app._confirm_expired()                # المؤقت القديم اتأخر وجا دلوقتي
-            self.assertEqual(self.app.open_btn.kw["text"], "متأكد؟ اضغط تاني")
-            self.assertGreater(self.app._confirm_deadline, time.time())
-        prepare.assert_not_called()
-
-    def test_closing_gate_takes_the_confirm_down_with_it(self):
-        self.app.on_open_account()
-        self.assertEqual(self.app.open_btn.kw["text"], "متأكد؟ اضغط تاني")
-        self.app.apply_gate(False, "مقفول: اللعبة مش شغالة")
-        self.assertEqual(self.app.open_btn.kw["text"], "فتح حساب")
-        self.assertEqual(self.app._confirm_deadline, 0.0)
+    def test_list_shows_user_and_the_station_holding_it(self):
+        with mock.patch.object(self.app, "load_picker"):
+            self.app.show_picker()
+        self.app.fill_picker(self.app.picker, [
+            {"id": 1, "email": "free@x.com", "status": "available", "station": None},
+            {"id": 2, "email": "busy@x.com", "status": "in_use", "station": "pc4"}])
+        texts = self._texts()
+        self.assertIn("free@x.com", texts)
+        self.assertIn("pc4", texts)
+        self.assertEqual(texts.count("افتح"), 1)
 
     def test_a_broken_handler_is_logged_and_the_app_stays(self):
-        with mock.patch.object(self.app, "_arm_confirm", side_effect=RuntimeError("بوم")), \
-             mock.patch.object(self.ui.adb_boot, "prepare") as prepare:
+        with mock.patch.object(self.app, "show_picker", side_effect=RuntimeError("بوم")), \
+             mock.patch.object(self.ui.config, "write_error") as written:
             self.app.on_open_account()
-        prepare.assert_not_called()
-        self.assertFalse(self.app.adb_preparing)
-        self.assertIn("مشكلة في زرار فتح حساب",
-                      "".join(str(i) for i in self.app.log_box.items))
+        written.assert_called_once()
+
+    def test_error_bubble_carries_the_last_error_line(self):
+        self.app.log("adb وقع", "err")
+        self.app.show_progress("error", "الحساب ما اتفتحش")
+        self.assertIn("adb وقع", self.app.toast.text)
 
     def test_watchdog_says_when_the_ui_stopped_ticking(self):
         self.app.busy = True

@@ -1,0 +1,17 @@
+خطوات البناء (3 خطوات):
+
+1) قبل build.bat: خد ملف core\config.py من فولدر النسخة القديمة اللي فيها مفاتيحك
+   وحطه مكان اللي في الفولدر ده (اللي هنا فيه placeholders ومش هيتصل بـ Supabase).
+
+2) في Supabase ← SQL Editor: شغّل accounts_sql.sql مرة واحدة (بيعمل دالة
+   claim_account_by_id اللي قائمة الحسابات بتحجز بيها).
+
+3) دوس build.bat → هيطلع dist\KunaiLauncher.exe ومعاه assets و tools.
+
+ملاحظة: لو مش عايز تحط المفاتيح جوه الكود، حطها في settings\keys.json جنب الـ exe
+بالشكل ده:
+{
+  "supabase_url": "https://<project-ref>.supabase.co",
+  "supabase_anon_key": "<anon public key>",
+  "cafe_key": "<cafe key أو key_hash>"
+}

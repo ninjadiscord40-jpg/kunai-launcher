@@ -45,6 +45,30 @@ begin
 end;
 $$;
 
+-- حجز حساب معيّن (اللي المستخدم اختاره من القائمة). مبيرجعش صف لو حد تاني سبقه.
+create or replace function claim_account_by_id(p_id bigint, p_station text, p_key text)
+returns table (id bigint, email text, password text)
+language plpgsql security definer
+set search_path = public
+as $$
+begin
+    if not check_key(p_key) then
+        raise exception 'invalid cafe key';
+    end if;
+
+    return query
+        update pubg_accounts a
+           set claimed_by = p_station, claimed_at = now(),
+               last_heartbeat = now(), last_used_at = now()
+         where a.id = p_id
+           and a.is_active
+           and (a.claimed_by is null
+                or a.claimed_by = p_station
+                or a.last_heartbeat < now() - interval '3 minutes')
+        returning a.id, a.email, a.password;
+end;
+$$;
+
 create or replace function add_account(p_email text, p_password text, p_key text)
 returns bigint
 language plpgsql security definer
@@ -112,6 +136,7 @@ $$;
 
 grant execute on function check_key(text) to anon, authenticated;
 grant execute on function list_accounts(text) to anon, authenticated;
+grant execute on function claim_account_by_id(bigint, text, text) to anon, authenticated;
 grant execute on function add_account(text, text, text) to anon, authenticated;
 grant execute on function update_account(bigint, text, text, text) to anon, authenticated;
 grant execute on function delete_account(bigint, text) to anon, authenticated;

@@ -207,7 +207,7 @@ class SupabaseTest(unittest.TestCase):
         sb = Supabase(self.url, "anon-key", "no-func-key")
         with self.assertRaises(SupabaseError) as ctx:
             sb.list_accounts()
-        self.assertIn("supabase_extra.sql", str(ctx.exception))
+        self.assertIn("accounts_sql.sql", str(ctx.exception))
 
     def test_no_server_message(self):
         sb = Supabase("http://127.0.0.1:1", "anon-key", "good-key")
@@ -1403,7 +1403,7 @@ class EngineTest(unittest.TestCase):
         texts = [t for _k, t in self.logs]
         self.assertNotIn("الحساب جاهز: acc@x.com", texts)      # مفيش نجاح كداب
         self.assertTrue(any(t.startswith("تسجيل الدخول ما كملش") for t in texts))
-        self.assertEqual(kinds.get("تسجيل الدخول ما كملش: acc@x.com - الحساب محجوز، دوس «فتح حساب» تاني"), "err")
+        self.assertEqual(kinds.get("تسجيل الدخول ما كملش: acc@x.com - الحساب محجوز، اقفله وافتحه تاني"), "err")
 
     def test_launch_game_uses_saved_path(self):
         with mock.patch.object(engine_mod.game, "game_path", return_value=self.exe), \
